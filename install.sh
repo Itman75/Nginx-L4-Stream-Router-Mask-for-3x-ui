@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # ==============================================================================
-# Production AutoSetup Monoscript: Hardened Master Engine v3.9 MyPrivateCloud Ultra
+# Production AutoSetup Monoscript: Hardened Master Engine v4.0 MyPrivateCloud Ultra
 # Architecture: Single-IP Ultra Enhanced + Native Kernel AmneziaWG (Bare-Metal)
 # Zero-Leak Frontend: My Private Cloud SSO Hub + Modular WebCrypto Plane
 # ==============================================================================
@@ -17,7 +17,7 @@ export PYTHONUTF8=1
 export DEBIAN_FRONTEND=noninteractive
 export NEEDRESTART_MODE=a
 
-LOCK_FILE="/var/run/hardened-master-engine-v39.lock"
+LOCK_FILE="/var/run/hardened-master-engine-v40.lock"
 umask 077
 exec 200>"$LOCK_FILE"
 umask 022
@@ -38,9 +38,10 @@ NC='\033[0m'
 log()  { echo -e "${CYAN}[+]${NC} $*"; }
 ok()   { echo -e "${GREEN}[OK]${NC} $*"; }
 warn() { echo -e "${YELLOW}[!]${NC} $*"; }
-die()  { echo -e "${RED}[X] $*${NC}" >&2; exit 1; }
+die()  { echo -e "${RED}[X] $* (строка: ${BASH_LINENO[0]:-?})${NC}" >&2; exit 1; }
 
 ROLLBACK_ACTIVE=0
+NGINX_PKG_REMOVED=0
 NGINX_PRE_BAK="/tmp/nginx_pre_install_bak"
 XUI_PRE_BAK="/tmp/xui_pre_phase3.db"
 
@@ -54,24 +55,18 @@ cleanup() {
             if [ -f "${NGINX_PRE_BAK}/nginx.conf" ]; then
                 cp -a "${NGINX_PRE_BAK}/nginx.conf" /etc/nginx/nginx.conf 2>/dev/null || true
             fi
-            if [ -d "${NGINX_PRE_BAK}/conf.d" ]; then
-                rm -rf /etc/nginx/conf.d
-                cp -a "${NGINX_PRE_BAK}/conf.d" /etc/nginx/conf.d 2>/dev/null || true
-            fi
-            if [ -d "${NGINX_PRE_BAK}/stream.d" ]; then
-                rm -rf /etc/nginx/stream.d
-                cp -a "${NGINX_PRE_BAK}/stream.d" /etc/nginx/stream.d 2>/dev/null || true
-            fi
-            if [ -d "${NGINX_PRE_BAK}/sites-enabled" ]; then
-                rm -rf /etc/nginx/sites-enabled
-                cp -a "${NGINX_PRE_BAK}/sites-enabled" /etc/nginx/sites-enabled 2>/dev/null || true
-            fi
-            if [ -d "${NGINX_PRE_BAK}/sites-available" ]; then
-                rm -rf /etc/nginx/sites-available
-                cp -a "${NGINX_PRE_BAK}/sites-available" /etc/nginx/sites-available 2>/dev/null || true
-            fi
-            if nginx -t >/dev/null 2>&1; then
-                systemctl restart nginx 2>/dev/null || true
+            for _ndir in conf.d stream.d sites-enabled sites-available; do
+                if [ -d "${NGINX_PRE_BAK}/${_ndir}" ]; then
+                    rm -rf "/etc/nginx/${_ndir}"
+                    cp -a "${NGINX_PRE_BAK}/${_ndir}" "/etc/nginx/${_ndir}" 2>/dev/null || true
+                fi
+            done
+            if command -v nginx >/dev/null 2>&1; then
+                if nginx -t >/dev/null 2>&1; then
+                    systemctl restart nginx 2>/dev/null || true
+                fi
+            elif [ "${NGINX_PKG_REMOVED:-0}" -eq 1 ]; then
+                echo -e "${YELLOW}[ROLLBACK] Бинарник nginx отсутствует после сбоя установки; конфиги восстановлены, бэкап сохранён в ${NGINX_PRE_BAK}.${NC}" >&2
             fi
         fi
         if [ -f /usr/local/x-ui/x-ui.pre_upd.bak ]; then
@@ -85,7 +80,10 @@ cleanup() {
             systemctl start x-ui 2>/dev/null || true
         fi
     fi
-    rm -rf /tmp/xray_unpack /tmp/xui_upd_unpack /usr/local/bin/myprivatecloud_core.py.tmp* /usr/local/bin/myprivatecloud_utils.py.tmp* /usr/local/bin/hardcore_dpi_audit.sh.tmp* /tmp/vpn_unified_creds.txt /tmp/3xui_install.log /tmp/3x-ui-install.sh /tmp/xray-*.zip /tmp/x-ui-linux-*.tar.gz /tmp/agh.tar.gz /tmp/nginx_prev_sni_map.txt /tmp/nginx_signing.key.tmp /tmp/xui_stage2_* /tmp/awg-kernel-src /tmp/awg-tools-build /tmp/ufw_before_pre_b10.bak /tmp/resolv.conf.pre_geo_bak "${NGINX_PRE_BAK:-}" "${XUI_PRE_BAK:-}" 2>/dev/null || true
+    rm -rf /tmp/xray_unpack /tmp/xui_upd_unpack /usr/local/bin/myprivatecloud_core.py.tmp* /usr/local/bin/myprivatecloud_utils.py.tmp* /usr/local/bin/hardcore_dpi_audit.sh.tmp* /tmp/vpn_unified_creds.txt /tmp/3xui_install.log /tmp/3x-ui-install.sh /tmp/acme-install.sh /tmp/xray-*.zip* /tmp/x-ui-linux-*.tar.gz /tmp/agh.tar.gz /tmp/agh_checksums.txt /tmp/*.sha256sum /tmp/nginx_prev_sni_map.txt /tmp/nginx_signing.key.tmp /tmp/xui_stage2_* /tmp/awg-kernel-src /tmp/awg-tools-build /tmp/ufw_before_pre_b10.bak /tmp/ufw_before6_pre_b10.bak /tmp/resolv.conf.pre_geo_bak /tmp/resolv.conf.pre_geo_bak.symlink /tmp/resolv.conf.agh_bak /tmp/nsswitch.conf.agh_bak /tmp/ssh_cfg_bak.* /etc/ssh/sshd_config.d/00-00-hardening.conf.tmp /etc/nginx/*.tmp /etc/nginx/conf.d/*.tmp /etc/nginx/stream.d/*.tmp /etc/nginx/snippets/*.tmp /etc/systemd/system/*.tmp /etc/systemd/system/*.d/*.tmp /etc/amnezia/amneziawg/*.tmp /opt/AdGuardHome/*.tmp /etc/myprivatecloud/*.tmp /swapfile.tmp /etc/fstab.tmp /usr/local/bin/zram-swap.sh.tmp "${XUI_PRE_BAK:-}" 2>/dev/null || true
+    if [ "$exit_code" -eq 0 ] || [ "${NGINX_PKG_REMOVED:-0}" -eq 0 ] || command -v nginx >/dev/null 2>&1; then
+        rm -rf "${NGINX_PRE_BAK:-}" 2>/dev/null || true
+    fi
     if [ "$exit_code" -ne 0 ]; then
         echo -e "\n${RED}[X] Скрипт аварийно прерван на строке ${1:-unknown} (код: ${exit_code}).${NC}" >&2
     fi
@@ -95,7 +93,7 @@ trap 'cleanup $LINENO' ERR EXIT INT TERM
 
 clear 2>/dev/null || true
 echo -e "${CYAN}=====================================================================${NC}"
-echo -e "${GREEN}  Hardened Master Engine v3.9 (MyPrivateCloud Ultra + Native AmneziaWG)  ${NC}"
+echo -e "${GREEN}  Hardened Master Engine v4.0 (MyPrivateCloud Ultra + Native AmneziaWG)  ${NC}"
 echo -e "${CYAN}   Clean Setup / Safe Migration + Nginx L4                              ${NC}"
 echo -e "${WHITE}  Xray Core v26.7.28 Pinned + Native H2 xHTTP + ML-KEM-768 + Vision    ${NC}"
 echo -e "${WHITE}  UDP Defaults: Hy2 (:40443), AWG Native (:41443), AWG v3 (:42443)       ${NC}"
@@ -151,6 +149,7 @@ BLOCK_PING=0
 CHANGE_ROOT_PASS=0
 CREATE_USER=0
 SETUP_KEYS=0
+MEM_SWAP_MODE="none"
 EXISTING_DB_PATH=""
 export EXISTING_DB_PATH
 # HARDCORE_PREUPDATE_AND_AUDIT_PATCH_V1
@@ -198,6 +197,15 @@ if [ -f /etc/os-release ]; then
     OS_CODENAME="${VERSION_CODENAME:-${UBUNTU_CODENAME:-}}"
     if [ -z "$OS_CODENAME" ]; then
         OS_CODENAME=$(lsb_release -cs 2>/dev/null || echo "")
+    fi
+    if [ -z "$OS_CODENAME" ] && [ "$OS_ID" = "debian" ]; then
+        if grep -qiE 'forky' /etc/os-release /etc/debian_version 2>/dev/null; then
+            OS_CODENAME="forky"
+        elif grep -qiE 'trixie' /etc/os-release /etc/debian_version 2>/dev/null; then
+            OS_CODENAME="trixie"
+        elif grep -qiE 'testing|sid' /etc/os-release /etc/debian_version 2>/dev/null; then
+            OS_CODENAME="testing"
+        fi
     fi
 
     OS_COMPATIBLE=0
@@ -265,6 +273,7 @@ CPU_MASK=$(calc_cpu_mask "$CPU_CORES")
 # Динамический расчет квот оперативной памяти и воркеров
 if [ "$TOTAL_RAM_MB" -lt 1500 ]; then
     # Low-Memory Profile (1 GB RAM)
+    NF_CONNTRACK_MAX="131072"
     XUI_GOMEMLIMIT="90MiB"
     XUI_GOGC="50"
     XUI_MEM_HIGH="110M"
@@ -278,6 +287,7 @@ if [ "$TOTAL_RAM_MB" -lt 1500 ]; then
     FASTAPI_WORKERS="1"
 elif [ "$TOTAL_RAM_MB" -lt 3500 ]; then
     # Standard Profile (2 GB RAM)
+    NF_CONNTRACK_MAX="262144"
     XUI_GOMEMLIMIT="350MiB"
     XUI_GOGC="80"
     XUI_MEM_HIGH="450M"
@@ -291,6 +301,7 @@ elif [ "$TOTAL_RAM_MB" -lt 3500 ]; then
     FASTAPI_WORKERS="1"
 elif [ "$TOTAL_RAM_MB" -lt 7500 ]; then
     # High-Load Profile (4 GB RAM)
+    NF_CONNTRACK_MAX="524288"
     XUI_GOMEMLIMIT="1024MiB"
     XUI_GOGC="100"
     XUI_MEM_HIGH="1400M"
@@ -304,6 +315,7 @@ elif [ "$TOTAL_RAM_MB" -lt 7500 ]; then
     FASTAPI_WORKERS="1"
 else
     # Enterprise Profile (8 GB+ RAM)
+    NF_CONNTRACK_MAX="524288"
     XUI_GOMEMLIMIT="2048MiB"
     XUI_GOGC="100"
     XUI_MEM_HIGH="2800M"
@@ -432,8 +444,7 @@ wait_for_apt_lock() {
         fi
         [ "$locked" -eq 0 ] && break
         if [ "$count" -ge "$max_wait" ]; then
-            warn "Блокировка APT удерживается более ${max_wait}с."
-            break
+            die "Блокировка APT удерживается другим процессом (dpkg/unattended-upgrades) более ${max_wait}с."
         fi
         if [ "$count" -eq 0 ]; then
             log "Ожидание завершения фонового обновления пакетов..."
@@ -448,12 +459,34 @@ log "Первичная подготовка системных утилит (П
 wait_for_apt_lock
 dpkg --configure -a >/dev/null 2>&1 || true
 
-if [ -e /etc/resolv.conf ] && grep -qE '^\s*nameserver\s+127\.0\.0\.1\b' /etc/resolv.conf 2>/dev/null; then
-    if ! getent ahosts deb.debian.org >/dev/null 2>&1 && ! getent ahosts archive.ubuntu.com >/dev/null 2>&1; then
-        warn "Обнаружен неактивный локальный DNS (127.0.0.1). Временное переключение /etc/resolv.conf для APT bootstrap..."
-        if [ ! -f /tmp/resolv.conf.pre_geo_bak ]; then
-            cp -L /etc/resolv.conf /tmp/resolv.conf.pre_geo_bak 2>/dev/null || true
+save_resolv_backup() {
+    if [ -L /etc/resolv.conf ] && [ ! -f /tmp/resolv.conf.pre_geo_bak.symlink ]; then
+        readlink /etc/resolv.conf > /tmp/resolv.conf.pre_geo_bak.symlink 2>/dev/null || true
+    fi
+    if [ -e /etc/resolv.conf ] && [ ! -f /tmp/resolv.conf.pre_geo_bak ]; then
+        cp -L /etc/resolv.conf /tmp/resolv.conf.pre_geo_bak 2>/dev/null || true
+    fi
+}
+
+restore_resolv_backup() {
+    if [ -s /tmp/resolv.conf.pre_geo_bak.symlink ]; then
+        local _r_tgt
+        _r_tgt=$(cat /tmp/resolv.conf.pre_geo_bak.symlink 2>/dev/null || true)
+        if [ -n "$_r_tgt" ]; then
+            ln -sfn "$_r_tgt" /etc/resolv.conf 2>/dev/null || true
+            return 0
         fi
+    fi
+    if [ -s /tmp/resolv.conf.pre_geo_bak ]; then
+        cp -f /tmp/resolv.conf.pre_geo_bak /etc/resolv.conf 2>/dev/null || true
+        chmod 0644 /etc/resolv.conf 2>/dev/null || true
+    fi
+}
+
+if [ -e /etc/resolv.conf ] && grep -qE '^\s*nameserver\s+127\.0\.0\.(1|53)\b' /etc/resolv.conf 2>/dev/null; then
+    if ! getent ahosts deb.debian.org >/dev/null 2>&1 && ! getent ahosts archive.ubuntu.com >/dev/null 2>&1; then
+        warn "Обнаружен неактивный локальный DNS (127.0.0.1 / 127.0.0.53). Временное переключение /etc/resolv.conf для APT bootstrap..."
+        save_resolv_backup
         cat << 'EOF_BOOT_DNS' > /etc/resolv.conf.tmp
 nameserver 1.1.1.1
 nameserver 77.88.8.8
@@ -466,7 +499,7 @@ fi
 
 # Очистка кэша APT для освобождения буферов памяти перед установкой
 apt-get clean -q >/dev/null 2>&1 || true
-apt-get update -q >/dev/null 2>&1 || true
+apt-get -o DPkg::Lock::Timeout=120 update -q >/dev/null 2>&1 || true
 wait_for_apt_lock
 
 # Минимально необходимый набор базовых утилит
@@ -475,11 +508,11 @@ BASE_BOOTSTRAP_PKGS=(
     unzip jq sqlite3 gnupg psmisc ca-certificates
 )
 
-if ! apt-get install -y "${BASE_BOOTSTRAP_PKGS[@]}" -q --no-install-recommends >/dev/null 2>&1; then
+if ! apt-get -o DPkg::Lock::Timeout=120 install -y "${BASE_BOOTSTRAP_PKGS[@]}" -q --no-install-recommends >/dev/null 2>&1; then
     warn "Повторная установка базовых пакетов с выводом диагностики..."
     wait_for_apt_lock
-    apt-get update -q || true
-    apt-get install -y "${BASE_BOOTSTRAP_PKGS[@]}" -q --no-install-recommends || die "Сбой установки базовых пакетов APT."
+    apt-get -o DPkg::Lock::Timeout=120 update -q || true
+    apt-get -o DPkg::Lock::Timeout=120 install -y "${BASE_BOOTSTRAP_PKGS[@]}" -q --no-install-recommends || die "Сбой установки базовых пакетов APT."
 fi
 
 # Контрольная проверка наличия критических утилит
@@ -504,7 +537,15 @@ USED_UDP_PORTS_REG=()
 
 validate_port() {
     local p="${1:-}"
-    if [[ "$p" =~ ^[0-9]+$ ]] && [ "$p" -ge 22 ] && [ "$p" -le 65535 ]; then
+    if [[ "$p" =~ ^[0-9]+$ ]] && [ "$p" -ge 1024 ] && [ "$p" -le 65535 ]; then
+        return 0
+    fi
+    return 1
+}
+
+validate_ssh_port() {
+    local p="${1:-}"
+    if [[ "$p" =~ ^[0-9]+$ ]] && { [ "$p" -eq 22 ] || { [ "$p" -ge 1024 ] && [ "$p" -le 65535 ]; }; }; then
         return 0
     fi
     return 1
@@ -513,7 +554,7 @@ validate_port() {
 is_tcp_port_free() {
     local p="$1"
     case "$p" in
-        53|80|443|3000|8088|9443|11111|20443|62789) return 1 ;;
+        22|53|80|443|3000|8088|9443|11111|20443|62789) return 1 ;;
     esac
     local used
     for used in "${USED_TCP_PORTS_REG[@]:-}"; do
@@ -522,7 +563,7 @@ is_tcp_port_free() {
         fi
     done
     if command -v ss >/dev/null 2>&1; then
-        if ss -tlnp 2>/dev/null | awk -v port="$p" '$4 ~ (":" port "$") && $0 !~ /(x-ui|xray|nginx|AdGuardHome|sshd|uvicorn)/ {f=1} END {exit !f}'; then
+        if ss -tlnp 2>/dev/null | awk -v port="$p" '$4 ~ (":" port "$") && $0 !~ /(x-ui|xray|nginx|AdGuardHome|uvicorn)/ {f=1} END {exit !f}'; then
             return 1
         fi
     fi
@@ -531,6 +572,7 @@ is_tcp_port_free() {
 
 is_udp_port_free() {
     local p="$1"
+    local owner="${2:-}"
     if [ "$p" = "53" ]; then
         return 1
     fi
@@ -545,7 +587,15 @@ is_udp_port_free() {
         if [ -f /etc/amnezia/amneziawg/awg0.conf ]; then
             cur_awg_p=$(grep -E '^\s*ListenPort\s*=' /etc/amnezia/amneziawg/awg0.conf 2>/dev/null | head -n1 | awk -F= '{print $2}' | tr -d '[:space:]' || echo "")
         fi
-        if [ "$p" != "$cur_awg_p" ]; then
+        if [ "$owner" = "awg0" ]; then
+            if [ "$p" != "$cur_awg_p" ] && ss -ulnp 2>/dev/null | awk -v port="$p" '$4 ~ (":" port "$") {f=1} END {exit !f}'; then
+                return 1
+            fi
+        elif [ "$owner" = "xray" ]; then
+            if ss -ulnp 2>/dev/null | awk -v port="$p" '$4 ~ (":" port "$") && $0 !~ /(x-ui|xray)/ {f=1} END {exit !f}'; then
+                return 1
+            fi
+        elif [ "$p" != "$cur_awg_p" ]; then
             if ss -ulnp 2>/dev/null | awk -v port="$p" '$4 ~ (":" port "$") && $0 !~ /(x-ui|xray|AdGuardHome)/ {f=1} END {exit !f}'; then
                 return 1
             fi
@@ -569,7 +619,7 @@ prompt_tcp_port() {
             USED_TCP_PORTS_REG+=("$p_val")
             return 0
         fi
-        warn "Порт '$p_val/tcp' некорректен, зарезервирован системой или уже занят другим сервисом."
+        warn "Порт '$p_val/tcp' некорректен (разрешены 1024-65535), зарезервирован системой или уже занят."
     done
 }
 
@@ -577,18 +627,19 @@ prompt_udp_port() {
     local prompt_text="$1"
     local default_val="$2"
     local var_name="$3"
+    local owner="${4:-}"
     local input_val=""
     local p_val=""
     while true; do
         echo -en "${prompt_text} [${GREEN}${default_val}${NC}]: "
         read -r input_val
         p_val=$(echo "${input_val:-$default_val}" | tr -d '[:space:]')
-        if validate_port "$p_val" && is_udp_port_free "$p_val"; then
+        if validate_port "$p_val" && is_udp_port_free "$p_val" "$owner"; then
             declare -g "$var_name=$p_val"
             USED_UDP_PORTS_REG+=("$p_val")
             return 0
         fi
-        warn "Порт '$p_val/udp' некорректен, зарезервирован или уже занят другим туннелем."
+        warn "Порт '$p_val/udp' некорректен (разрешены 1024-65535), зарезервирован или занят другим туннелем."
     done
 }
 
@@ -617,7 +668,7 @@ prompt_choice() {
 
 validate_path_segment() {
     local p="${1:-}"
-    if [[ -z "$p" ]] || [[ ! "$p" =~ ^[a-zA-Z0-9_./-]+$ ]] || [[ "$p" =~ \.\. ]] || [[ "$p" =~ // ]]; then
+    if [[ -z "$p" ]] || [[ ! "$p" =~ ^[a-zA-Z0-9_/-]+$ ]] || [[ "$p" =~ // ]]; then
         return 1
     fi
     local trimmed="${p#/}"
@@ -625,7 +676,7 @@ validate_path_segment() {
     if [ -z "$trimmed" ]; then
         return 1
     fi
-    if [[ "$trimmed" =~ ^(api|assets|dns-query|robots\.txt|\.well-known|favicon\.ico|favicon\.svg)(/|$) ]]; then
+    if [[ "$trimmed" =~ ^(api|assets|dns-query|robots|favicon)(/|$) ]]; then
         return 1
     fi
     return 0
@@ -646,7 +697,7 @@ prompt_path() {
             declare -g "$var_name=$p_val"
             break
         fi
-        warn "Недопустимый или зарезервированный путь: '$p_val'. Допустимы латиница, цифры, дефис, точка и слэш (без '..' и служебных префиксов)."
+        warn "Недопустимый или зарезервированный путь: '$p_val'. Допустимы латиница, цифры, дефис, подчёркивание и слэш."
     done
 }
 
@@ -701,10 +752,19 @@ detect_wan_interface() {
     local candidate=""
     local canaries=("1.1.1.1" "8.8.8.8" "77.88.8.8" "9.9.9.9")
 
-    # Tier 1: Запрос FIB-кэша ядра через тестовые Anycast-маршруты
+    is_phys_wan_cand() {
+        local dev="${1:-}"
+        [ -n "$dev" ] && [ -d "/sys/class/net/$dev" ] || return 1
+        case "$dev" in
+            lo|docker*|veth*|br-*|virbr*|tun*|tap*|wg*|awg*|tailscale*|zt*|dummy*) return 1 ;;
+        esac
+        return 0
+    }
+
+    # Tier 1: Запрос FIB-кэша ядра через тестовые Anycast-маршруты (без виртуальных интерфейсов)
     for canary in "${canaries[@]}"; do
         candidate=$(ip -4 route get "$canary" 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="dev") {print $(i+1); exit}}' || true)
-        if [ -n "$candidate" ] && [ -d "/sys/class/net/$candidate" ]; then
+        if is_phys_wan_cand "$candidate"; then
             iface="$candidate"
             break
         fi
@@ -713,7 +773,7 @@ detect_wan_interface() {
     # Tier 2: Поиск шлюза по умолчанию в основной таблице маршрутизации
     if [ -z "$iface" ]; then
         candidate=$(ip -4 route show default 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="dev") {print $(i+1); exit}}' || true)
-        if [ -n "$candidate" ] && [ -d "/sys/class/net/$candidate" ]; then
+        if is_phys_wan_cand "$candidate"; then
             iface="$candidate"
         fi
     fi
@@ -760,19 +820,19 @@ SSH_ACTIVE_PORT=""
 if [ -n "${SSH_CONNECTION:-}" ]; then
     SSH_ACTIVE_PORT=$(echo "$SSH_CONNECTION" | awk '{print $4}')
 fi
-if [ -z "$SSH_ACTIVE_PORT" ] || ! validate_port "$SSH_ACTIVE_PORT"; then
+if [ -z "$SSH_ACTIVE_PORT" ] || ! validate_ssh_port "$SSH_ACTIVE_PORT"; then
     if [ -x /usr/sbin/sshd ]; then
         mkdir -p /run/sshd 2>/dev/null || true
         SSH_ACTIVE_PORT=$(/usr/sbin/sshd -T 2>/dev/null | awk '/^port[[:space:]]+/ {print $2; exit}' || echo "")
     fi
 fi
-if [ -z "$SSH_ACTIVE_PORT" ] || ! validate_port "$SSH_ACTIVE_PORT"; then
+if [ -z "$SSH_ACTIVE_PORT" ] || ! validate_ssh_port "$SSH_ACTIVE_PORT"; then
     SSH_ACTIVE_PORT=$(systemctl show ssh.socket -p Listen --value 2>/dev/null | sed -E 's/.*:([0-9]+).*/\1/' | head -n1 || echo "")
 fi
-if [ -z "$SSH_ACTIVE_PORT" ] || ! validate_port "$SSH_ACTIVE_PORT"; then
+if [ -z "$SSH_ACTIVE_PORT" ] || ! validate_ssh_port "$SSH_ACTIVE_PORT"; then
     SSH_ACTIVE_PORT=$(ss -tlnp 2>/dev/null | grep -E 'sshd|ssh' | grep -vE '127\.0\.0\.1|::1' | awk '{print $4}' | sed -E 's/.*:([0-9]+)$/\1/' | grep -vE '^60[0-9]{2}$' | sort -n | tail -n1 || echo "")
 fi
-if [ -z "$SSH_ACTIVE_PORT" ] || ! validate_port "$SSH_ACTIVE_PORT"; then
+if [ -z "$SSH_ACTIVE_PORT" ] || ! validate_ssh_port "$SSH_ACTIVE_PORT"; then
     SSH_ACTIVE_PORT="22"
 fi
 TARGET_SSH_PORT="$SSH_ACTIVE_PORT"
@@ -900,6 +960,11 @@ for p in ["/etc/x-ui/x-ui.db", "/usr/local/x-ui/bin/x-ui.db", "/etc/x-ui/db/x-ui
         pass
 EOF_WAL
 
+        _xui_was_active=0
+        if systemctl is-active --quiet x-ui 2>/dev/null; then
+            _xui_was_active=1
+            systemctl stop x-ui 2>/dev/null || true
+        fi
         BACKUP_TAR="/root/backup_before_migration_$(date +%F_%H%M%S).tar.gz"
         tar -czvf "$BACKUP_TAR" \
             /etc/x-ui \
@@ -908,11 +973,20 @@ EOF_WAL
             /etc/ssl/acme \
             /etc/amnezia/amneziawg \
             /etc/myprivatecloud \
-            /etc/ufw/before.rules 2>/dev/null || true
+            /etc/ufw/before.rules /etc/ufw/before6.rules 2>/dev/null || true
         chmod 600 "$BACKUP_TAR"
+        if [ "$_xui_was_active" -eq 1 ]; then
+            systemctl start x-ui 2>/dev/null || true
+        fi
         ok "Резервная копия создана: $BACKUP_TAR"
     else
-        warn "Выбрана ЧИСТАЯ УСТАНОВКА. Прежние клиенты и ключи будут сброшены!"
+        PRIMARY_DOMAIN=""
+        AGH_DOMAIN=""
+        AGH_USER="admin"
+        AGH_PASS=""
+        AGH_CLIENT_ID=""
+        AGH_RAM_TELEMETRY="0"
+        warn "Выбрана ЧИСТАЯ УСТАНОВКА. Прежние клиенты, ключи и унаследованные переменные config.env сброшены!"
     fi
 fi
 
@@ -934,9 +1008,7 @@ echo -e "  1) ${GREEN}[RU] Сервер в РФ${NC} (Яндекс DNS 77.88.8.8
 echo -e "  2) ${GREEN}[EU/World] Зарубежный сервер${NC} (Cloudflare DNS, прямой GitHub, DoQ)"
 prompt_choice "Выберите сетевой профиль" "$DEFAULT_GEO_PROFILE" GEO_PROFILE "1" "2"
 
-if [ ! -f /tmp/resolv.conf.pre_geo_bak ] && [ -e /etc/resolv.conf ]; then
-    cp -L /etc/resolv.conf /tmp/resolv.conf.pre_geo_bak 2>/dev/null || true
-fi
+save_resolv_backup
 if [ "$GEO_PROFILE" = "1" ]; then
     log "Активация сетевой стратегии для РФ (Яндекс DNS Primary)..."
     cat << 'EOF' > /etc/resolv.conf.tmp
@@ -955,6 +1027,303 @@ nameserver 9.9.9.9
 EOF
     mv -f /etc/resolv.conf.tmp /etc/resolv.conf
     chmod 0644 /etc/resolv.conf 2>/dev/null || true
+fi
+
+has_active_zram() {
+    grep -qE '^/dev/zram[0-9]+' /proc/swaps 2>/dev/null
+}
+
+has_active_disk_swap() {
+    awk 'NR>1 && $1 !~ /^\/dev\/zram/ {f=1} END{exit !f}' /proc/swaps 2>/dev/null
+}
+
+get_total_active_swap_mb() {
+    awk 'NR>1 {s+=$3} END{printf "%d", int(s/1024)}' /proc/swaps 2>/dev/null || echo "0"
+}
+
+get_active_swap_summary() {
+    local sum
+    sum=$(awk 'NR>1 && $1 != "" {printf "%s (%d MB, pri=%s); ", $1, int($3/1024), $5}' /proc/swaps 2>/dev/null | sed 's/; $//' || true)
+    printf '%s' "${sum:-Отсутствует}"
+}
+
+disable_managed_swapfile() {
+    if grep -qE '^/swapfile[[:space:]]' /proc/swaps 2>/dev/null; then
+        swapoff /swapfile 2>/dev/null || true
+    fi
+    if [ -f /etc/fstab ] && grep -qE '^[[:space:]]*/swapfile[[:space:]]|# hardened-master-swap' /etc/fstab 2>/dev/null; then
+        awk '$1 != "/swapfile" && $0 !~ /# hardened-master-swap/' /etc/fstab > /etc/fstab.tmp 2>/dev/null || true
+        chmod 0644 /etc/fstab.tmp 2>/dev/null || true
+        mv -f /etc/fstab.tmp /etc/fstab 2>/dev/null || true
+    fi
+    rm -f /swapfile /swapfile.tmp 2>/dev/null || true
+}
+
+disable_managed_zram() {
+    if systemctl list-unit-files zram-swap.service >/dev/null 2>&1; then
+        systemctl disable --now zram-swap.service >/dev/null 2>&1 || true
+    fi
+    swapoff /dev/zram0 2>/dev/null || true
+    if [ -w /sys/block/zram0/reset ]; then
+        echo 1 > /sys/block/zram0/reset 2>/dev/null || true
+    fi
+    rm -f /etc/systemd/system/zram-swap.service /usr/local/bin/zram-swap.sh /usr/local/bin/zram-swap.sh.tmp 2>/dev/null || true
+    systemctl daemon-reload 2>/dev/null || true
+}
+
+setup_disk_swapfile() {
+    local free_root_mb old_swap_mb avail_mb swap_mb root_fstype dd_needed
+    free_root_mb=$(df -Pm / 2>/dev/null | awk 'NR==2 {print $4}' || echo "0")
+    old_swap_mb=0
+    if [ -f /swapfile ]; then
+        old_swap_mb=$(du -m /swapfile 2>/dev/null | awk '{print $1}' || echo "0")
+    fi
+    avail_mb=$(( free_root_mb + old_swap_mb ))
+
+    if [ "$avail_mb" -ge 6144 ]; then
+        swap_mb=2048
+    elif [ "$avail_mb" -ge 3584 ]; then
+        swap_mb=1024
+    else
+        warn "Недостаточно свободного места на '/' (${avail_mb} MB доступно; требуется >= 3584 MB). Создание /swapfile пропущено."
+        return 1
+    fi
+
+    log "Настройка дискового Swap-файла (/swapfile, ${swap_mb} MB)..."
+    if grep -qE '^/swapfile[[:space:]]' /proc/swaps 2>/dev/null; then
+        swapoff /swapfile 2>/dev/null || true
+    fi
+    rm -f /swapfile /swapfile.tmp
+
+    root_fstype=$(findmnt -n -o FSTYPE / 2>/dev/null || df -PT / 2>/dev/null | awk 'NR==2{print $2}' || echo "ext4")
+    dd_needed=0
+    if [ "$root_fstype" = "btrfs" ]; then
+        if command -v btrfs >/dev/null 2>&1 && btrfs filesystem mkswapfile --size "${swap_mb}m" /swapfile.tmp >/dev/null 2>&1; then
+            :
+        else
+            truncate -s 0 /swapfile.tmp
+            chattr +C /swapfile.tmp 2>/dev/null || true
+            dd if=/dev/zero of=/swapfile.tmp bs=1M count="$swap_mb" status=none
+        fi
+    else
+        if ! fallocate -l "${swap_mb}M" /swapfile.tmp 2>/dev/null; then
+            dd if=/dev/zero of=/swapfile.tmp bs=1M count="$swap_mb" status=none
+            dd_needed=1
+        fi
+    fi
+
+    chmod 0600 /swapfile.tmp
+    if [ "$root_fstype" != "btrfs" ] || ! mkswap /swapfile.tmp >/dev/null 2>&1; then
+        mkswap /swapfile.tmp >/dev/null
+    fi
+    mv -f /swapfile.tmp /swapfile
+    chmod 0600 /swapfile
+
+    if ! swapon /swapfile 2>/dev/null; then
+        if [ "$dd_needed" -eq 0 ]; then
+            warn "swapon после fallocate не поддерживается ФС ${root_fstype}; пересоздание /swapfile через dd..."
+            rm -f /swapfile /swapfile.tmp
+            truncate -s 0 /swapfile.tmp 2>/dev/null || true
+            [ "$root_fstype" = "btrfs" ] && chattr +C /swapfile.tmp 2>/dev/null || true
+            dd if=/dev/zero of=/swapfile.tmp bs=1M count="$swap_mb" status=none
+            chmod 0600 /swapfile.tmp
+            mkswap /swapfile.tmp >/dev/null
+            mv -f /swapfile.tmp /swapfile
+            chmod 0600 /swapfile
+            if ! swapon /swapfile 2>/dev/null; then
+                rm -f /swapfile
+                warn "Не удалось активировать /swapfile (запрет ядра или ФС)."
+                return 1
+            fi
+        else
+            rm -f /swapfile
+            warn "Не удалось активировать /swapfile (запрет ядра или ФС)."
+            return 1
+        fi
+    fi
+
+    if [ -f /etc/fstab ]; then
+        awk '$1 != "/swapfile" && $0 !~ /# hardened-master-swap/' /etc/fstab > /etc/fstab.tmp 2>/dev/null || true
+    else
+        : > /etc/fstab.tmp
+    fi
+    printf '/swapfile none swap sw 0 0 # hardened-master-swap\n' >> /etc/fstab.tmp
+    chmod 0644 /etc/fstab.tmp
+    mv -f /etc/fstab.tmp /etc/fstab
+
+    sysctl -w vm.swappiness=10 >/dev/null 2>&1 || true
+    MEM_SWAP_MODE="swap"
+    ok "Дисковый Swap (/swapfile, ${swap_mb} MB) активирован и закреплён в /etc/fstab."
+    return 0
+}
+
+setup_native_zram() {
+    local zram_mb
+    zram_mb=$(( TOTAL_RAM_MB / 2 ))
+    [ "$zram_mb" -lt 512 ] && zram_mb=512
+    [ "$zram_mb" -gt 4096 ] && zram_mb=4096
+
+    modprobe zram num_devices=1 2>/dev/null || modprobe zram 2>/dev/null || true
+    if [ ! -e /sys/block/zram0 ] && [ -r /sys/class/zram-control/hot_add ]; then
+        cat /sys/class/zram-control/hot_add >/dev/null 2>&1 || true
+    fi
+    if [ ! -b /dev/zram0 ]; then
+        warn "Модуль ядра zram отсутствует или /dev/zram0 недоступен в текущем ядре ($(uname -r))."
+        return 1
+    fi
+
+    log "Настройка нативного ZRAM Swap (/dev/zram0, ${zram_mb} MB, priority=100)..."
+    mkdir -p /usr/local/bin /etc/systemd/system
+    cat << 'EOF_ZRAM_SH' > /usr/local/bin/zram-swap.sh.tmp
+#!/usr/bin/env bash
+set -Eeuo pipefail
+IFS=$'\n\t'
+
+ACTION="${1:-start}"
+ZRAM_SIZE_MB="__ZRAM_SIZE_MB__"
+
+if [ "$ACTION" = "stop" ]; then
+    swapoff /dev/zram0 2>/dev/null || true
+    if [ -w /sys/block/zram0/reset ]; then
+        echo 1 > /sys/block/zram0/reset 2>/dev/null || true
+    fi
+    exit 0
+fi
+
+modprobe zram num_devices=1 2>/dev/null || modprobe zram 2>/dev/null || true
+if [ ! -e /sys/block/zram0 ] && [ -r /sys/class/zram-control/hot_add ]; then
+    cat /sys/class/zram-control/hot_add >/dev/null 2>&1 || true
+fi
+[ -b /dev/zram0 ] || { echo "zram0 device unavailable" >&2; exit 1; }
+
+swapoff /dev/zram0 2>/dev/null || true
+echo 1 > /sys/block/zram0/reset 2>/dev/null || true
+
+if [ -r /sys/block/zram0/comp_algorithm ]; then
+    avail_algos=$(cat /sys/block/zram0/comp_algorithm 2>/dev/null || echo "")
+    for algo in zstd lz4 lzo-rle lzo; do
+        if printf '%s' "$avail_algos" | grep -qw "$algo"; then
+            echo "$algo" > /sys/block/zram0/comp_algorithm 2>/dev/null || true
+            break
+        fi
+    done
+fi
+
+echo "${ZRAM_SIZE_MB}M" > /sys/block/zram0/disksize
+mkswap /dev/zram0 >/dev/null
+swapon -p 100 /dev/zram0
+EOF_ZRAM_SH
+    sed -i "s/__ZRAM_SIZE_MB__/${zram_mb}/" /usr/local/bin/zram-swap.sh.tmp
+    chmod 0700 /usr/local/bin/zram-swap.sh.tmp
+    mv -f /usr/local/bin/zram-swap.sh.tmp /usr/local/bin/zram-swap.sh
+
+    cat << 'EOF_ZRAM_SVC' > /etc/systemd/system/zram-swap.service.tmp
+[Unit]
+Description=Native Kernel ZRAM Swap Device (/dev/zram0)
+After=local-fs.target
+Before=swap.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/zram-swap.sh start
+ExecStop=/usr/local/bin/zram-swap.sh stop
+NoNewPrivileges=true
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target
+EOF_ZRAM_SVC
+    chmod 0644 /etc/systemd/system/zram-swap.service.tmp
+    mv -f /etc/systemd/system/zram-swap.service.tmp /etc/systemd/system/zram-swap.service
+
+    systemctl daemon-reload
+    if systemctl enable --now zram-swap.service >/dev/null 2>&1 && grep -qE '^/dev/zram0\b' /proc/swaps 2>/dev/null; then
+        sysctl -w vm.swappiness=100 >/dev/null 2>&1 || true
+        sysctl -w vm.page-cluster=0 >/dev/null 2>&1 || true
+        MEM_SWAP_MODE="zram"
+        ok "Нативный ZRAM (/dev/zram0, ${zram_mb} MB) успешно активирован."
+        return 0
+    fi
+
+    warn "Сбой запуска zram-swap.service; откат юнита..."
+    disable_managed_zram
+    return 1
+}
+
+echo
+echo -e "${WHITE}${BOLD}--- ПОДСИСТЕМА ПАМЯТИ (SWAP / ZRAM) ДО ОБНОВЛЕНИЯ ОС ---${NC}"
+CUR_SWAP_SUM=$(get_active_swap_summary)
+CUR_SWAP_MB=$(get_total_active_swap_mb)
+echo -e "  Обнаружено RAM: ${GREEN}${TOTAL_RAM_MB} MB${NC} | Активная подкачка: ${CYAN}${CUR_SWAP_SUM}${NC}"
+
+if [ "$VIRT_TYPE" = "lxc" ] || [ "$VIRT_TYPE" = "openvz" ] || [ "$VIRT_TYPE" = "docker" ]; then
+    warn "Обнаружена контейнеризация (${VIRT_TYPE}): управление swap/zram со стороны гостевой ОС обычно заблокировано хост-ядром. Этап пропущен."
+elif [ "$TOTAL_RAM_MB" -lt 2500 ]; then
+    if has_active_disk_swap && [ "$CUR_SWAP_MB" -ge 900 ]; then
+        echo -e "  0) ${GREEN}Сохранить текущую конфигурацию подкачки (${CUR_SWAP_MB} MB)${NC}"
+        echo -e "  1) ${CYAN}Создать / пересоздать управляемый дисковый Swap (/swapfile)${NC}"
+        echo -e "  2) ${YELLOW}Пропустить / не изменять${NC}"
+        prompt_choice "Выберите режим подкачки (ОЗУ <= 2 ГБ)" "0" MEM_CHOICE "0" "1" "2"
+        if [ "$MEM_CHOICE" = "1" ]; then
+            disable_managed_zram
+            setup_disk_swapfile || true
+        else
+            MEM_SWAP_MODE="swap"
+        fi
+    else
+        echo -e "  1) ${GREEN}Подключить дисковый Swap (/swapfile)${NC} (Рекомендуется для ОЗУ <= 2 ГБ — защита apt/DKMS от OOM)"
+        echo -e "  2) ${CYAN}Пропустить${NC} создание Swap"
+        prompt_choice "Выберите режим подкачки (ОЗУ <= 2 ГБ)" "1" MEM_CHOICE "1" "2"
+        if [ "$MEM_CHOICE" = "1" ]; then
+            disable_managed_zram
+            setup_disk_swapfile || true
+        fi
+    fi
+else
+    if has_active_zram; then
+        echo -e "  0) ${GREEN}Сохранить текущий ZRAM без изменений (${CUR_SWAP_MB} MB)${NC}"
+        echo -e "  1) ${CYAN}Перенастроить ZRAM (zstd, 50% RAM до 4096 MB)${NC}"
+        echo -e "  2) ${YELLOW}Переключиться на дисковый Swap (/swapfile)${NC}"
+        echo -e "  3) ${CYAN}Пропустить${NC}"
+        prompt_choice "Выберите режим подкачки (ОЗУ > 2 ГБ)" "0" MEM_CHOICE "0" "1" "2" "3"
+        case "$MEM_CHOICE" in
+            1)
+                disable_managed_swapfile
+                if ! setup_native_zram; then
+                    if prompt_yes_no "Подключить вместо ZRAM дисковый Swap (/swapfile)?" "y"; then
+                        setup_disk_swapfile || true
+                    fi
+                fi
+                ;;
+            2)
+                disable_managed_zram
+                setup_disk_swapfile || true
+                ;;
+            0)
+                MEM_SWAP_MODE="zram"
+                ;;
+        esac
+    else
+        echo -e "  1) ${GREEN}Подключить ZRAM (сжатый swap в RAM, алгоритм zstd)${NC} (Рекомендуется для ОЗУ > 2 ГБ)"
+        echo -e "  2) ${CYAN}Подключить дисковый Swap (/swapfile)${NC}"
+        echo -e "  3) ${YELLOW}Пропустить${NC}"
+        prompt_choice "Выберите режим подкачки (ОЗУ > 2 ГБ)" "1" MEM_CHOICE "1" "2" "3"
+        case "$MEM_CHOICE" in
+            1)
+                disable_managed_swapfile
+                if ! setup_native_zram; then
+                    if prompt_yes_no "Подключить вместо ZRAM дисковый Swap (/swapfile)?" "y"; then
+                        setup_disk_swapfile || true
+                    fi
+                fi
+                ;;
+            2)
+                disable_managed_zram
+                setup_disk_swapfile || true
+                ;;
+        esac
+    fi
 fi
 
 IS_COMBAT_HOST=0
@@ -1072,10 +1441,9 @@ if [ "$PRE_UPD_CHOICE" = "1" ] || [ "$PRE_UPD_CHOICE" = "2" ]; then
             warn "[!] Требуется плановый reboot. Пакеты:"
             cat /var/run/reboot-required.pkgs 2>/dev/null || true
             if ! prompt_yes_no "Продолжить развёртывание/миграцию сейчас (плановый reboot выполнить в конце)?" "y"; then
-                if [ -s /tmp/resolv.conf.pre_geo_bak ] && systemctl is-active --quiet AdGuardHome 2>/dev/null; then
-                    cp -f /tmp/resolv.conf.pre_geo_bak /etc/resolv.conf 2>/dev/null || true
-                    chmod 0644 /etc/resolv.conf 2>/dev/null || true
-                    ok "Локальный DNS /etc/resolv.conf боевого сервера восстановлен."
+                if systemctl is-active --quiet AdGuardHome 2>/dev/null || systemctl is-active --quiet systemd-resolved 2>/dev/null; then
+                    restore_resolv_backup
+                    ok "Исходный /etc/resolv.conf боевого сервера восстановлен."
                 fi
                 warn "Установка приостановлена для плановой перезагрузки. После reboot запустите /root/install.sh повторно."
                 exit 0
@@ -1242,29 +1610,73 @@ if [ "$INSTALL_MODE" = "1" ]; then
     if prompt_yes_no "Сменить пароль root?" "n"; then
         CHANGE_ROOT_PASS=1
         while true; do
-            read -rsp "Введите новый пароль root: " ROOT_PASSWORD; echo
-            if [ -n "$ROOT_PASSWORD" ]; then
-                break
+            read -rsp "Введите новый пароль root: " _p1; echo
+            _p1="${_p1%$'\r'}"
+            if [ -z "$_p1" ]; then
+                warn "Пароль root не может быть пустым."
+                unset _p1
+                if ! prompt_yes_no "Повторить ввод пароля root?" "y"; then
+                    CHANGE_ROOT_PASS=0
+                    ROOT_PASSWORD=""
+                    break
+                fi
+                continue
             fi
-            warn "Пароль root не может быть пустым."
+            read -rsp "Повторите новый пароль root: " _p2; echo
+            _p2="${_p2%$'\r'}"
+            if [ "$_p1" != "$_p2" ]; then
+                warn "Пароли root не совпадают."
+                unset _p1 _p2
+                continue
+            fi
+            ROOT_PASSWORD="$_p1"
+            unset _p1 _p2
+            break
         done
     fi
     if prompt_yes_no "Создать непривилегированного пользователя с sudo?" "n"; then
         CREATE_USER=1
         while true; do
-            read -rp "Введите имя пользователя (латиница, не root): " NEW_USERNAME
-            NEW_USERNAME=$(echo "$NEW_USERNAME" | tr -d '[:space:]')
-            if [[ "$NEW_USERNAME" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] && [ "$NEW_USERNAME" != "root" ]; then
+            read -rp "Имя пользователя (латиница, не root, Enter = отмена): " NEW_USERNAME
+            NEW_USERNAME=$(echo "${NEW_USERNAME%$'\r'}" | tr -d '[:space:]')
+            if [ -z "$NEW_USERNAME" ]; then
+                CREATE_USER=0
                 break
             fi
-            warn "Некорректное имя пользователя '$NEW_USERNAME'. Допустимы строчные латинские буквы, цифры, '_' и '-'."
-        done
-        while true; do
-            read -rsp "Введите пароль для $NEW_USERNAME: " NEW_USER_PASS; echo
-            if [ -n "$NEW_USER_PASS" ]; then
-                break
+            if [[ ! "$NEW_USERNAME" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || [ "$NEW_USERNAME" = "root" ]; then
+                warn "Некорректное имя '$NEW_USERNAME' (допустимы a-z, 0-9, _, -)."
+                continue
             fi
-            warn "Пароль пользователя не может быть пустым."
+            if id "$NEW_USERNAME" &>/dev/null; then
+                warn "Пользователь '$NEW_USERNAME' уже существует — создание/смена пароля пропущены."
+                if prompt_yes_no "Использовать '$NEW_USERNAME' только для привязки SSH-ключей?" "y"; then
+                    CREATE_USER=0
+                    NEW_USER_PASS=""
+                    break
+                fi
+                NEW_USERNAME=""
+                continue
+            fi
+            while true; do
+                read -rsp "Введите пароль для $NEW_USERNAME: " _up1; echo
+                _up1="${_up1%$'\r'}"
+                if [ -z "$_up1" ]; then
+                    warn "Пароль пользователя не может быть пустым."
+                    unset _up1
+                    continue
+                fi
+                read -rsp "Повторите пароль для $NEW_USERNAME: " _up2; echo
+                _up2="${_up2%$'\r'}"
+                if [ "$_up1" != "$_up2" ]; then
+                    warn "Пароли не совпадают."
+                    unset _up1 _up2
+                    continue
+                fi
+                NEW_USER_PASS="$_up1"
+                unset _up1 _up2
+                break
+            done
+            break
         done
     fi
 fi
@@ -1326,10 +1738,10 @@ while true; do
     prompt_path "Секретный URI-путь подписок (например: my-post-key)" "${DETECTED_SUB_PATH:-my-post-key}" RAW_SUB_PATH
     SUB_PATH="/${RAW_SUB_PATH#/}"
     SUB_PATH="${SUB_PATH%/}/"
-    if [ "$SUB_PATH" != "$PANEL_PATH" ]; then
+    if [ "$SUB_PATH" != "$PANEL_PATH" ] && [[ "$SUB_PATH" != "$PANEL_PATH"* ]] && [[ "$PANEL_PATH" != "$SUB_PATH"* ]]; then
         break
     fi
-    warn "URI-путь подписок не может совпадать с путём панели ($PANEL_PATH)."
+    warn "URI-путь подписок ($SUB_PATH) не должен совпадать или пересекаться с путём панели ($PANEL_PATH)."
 done
 
 SUB_JSON_PATH="${SUB_PATH}sub-json/"
@@ -1495,7 +1907,44 @@ else
     BASE_XHTTP_PATH=""
 fi
 
-if prompt_yes_no "Включить Classic External REALITY (Сторонний доверенный глобальный SNI)?" "n"; then
+DETECTED_CLASSIC_PORT="46443"
+DETECTED_CLASSIC_SNI=""
+if [ -n "${EXISTING_DB_PATH:-}" ] && [ -f "$EXISTING_DB_PATH" ]; then
+    DB_CLASSIC_INFO=$(EXISTING_DB_PATH="$EXISTING_DB_PATH" python3 - << 'EOF_DET_CLASSIC'
+import json, os, sqlite3
+db_p = os.environ.get("EXISTING_DB_PATH", "")
+port_out, sni_out = "", ""
+if db_p and os.path.exists(db_p):
+    try:
+        conn = sqlite3.connect(f"file:{db_p}?mode=ro", uri=True, timeout=5.0)
+        cur = conn.cursor()
+        cur.execute("SELECT port, tag, stream_settings FROM inbounds WHERE protocol='vless' AND stream_settings LIKE '%reality%' ORDER BY enable DESC, id ASC")
+        for p, tag, st_raw in cur.fetchall():
+            st = json.loads(st_raw) if st_raw else {}
+            rs = st.get("realitySettings", {})
+            dest = str(rs.get("dest", rs.get("target", ""))).strip()
+            if "in-classic" in str(tag or "").lower() or (dest and dest != "127.0.0.1:9443"):
+                if not port_out and str(p).isdigit():
+                    port_out = str(p)
+                for s in rs.get("serverNames", []):
+                    sc = str(s).strip().lower()
+                    if sc and not sni_out:
+                        sni_out = sc
+        conn.close()
+    except Exception:
+        pass
+print(f"{port_out}|{sni_out}")
+EOF_DET_CLASSIC
+    )
+    DB_C_PORT="${DB_CLASSIC_INFO%%|*}"
+    DB_C_SNI="${DB_CLASSIC_INFO#*|}"
+    if validate_port "$DB_C_PORT"; then DETECTED_CLASSIC_PORT="$DB_C_PORT"; fi
+    if [ -n "$DB_C_SNI" ]; then DETECTED_CLASSIC_SNI="$DB_C_SNI"; fi
+fi
+
+DEF_CLASSIC_YN="n"
+if [ "$INSTALL_MODE" = "2" ] && [ -n "$DB_C_SNI" ]; then DEF_CLASSIC_YN="y"; fi
+if prompt_yes_no "Включить Classic External REALITY (Сторонний доверенный глобальный SNI)?" "$DEF_CLASSIC_YN"; then
     ENABLE_CLASSIC=1
 else
     ENABLE_CLASSIC=0
@@ -1504,14 +1953,14 @@ fi
 declare -A CLASSIC_PORT_SNIS=()
 if [ "$ENABLE_CLASSIC" -eq 1 ]; then
     while true; do
-        prompt_tcp_port "  Локальный порт Xray для Classic REALITY" "46443" PORT_VAL
+        prompt_tcp_port "  Локальный порт Xray для Classic REALITY" "$DETECTED_CLASSIC_PORT" PORT_VAL
 
         if ! in_array "$PORT_VAL" "${CLASSIC_PORTS_LIST[@]:-}"; then
             CLASSIC_PORTS_LIST+=("$PORT_VAL")
             ALL_REALITY_PORTS+=("$PORT_VAL")
         fi
 
-        AUTO_BENCH_SNI=$(benchmark_sni)
+        AUTO_BENCH_SNI="${DETECTED_CLASSIC_SNI:-$(benchmark_sni)}"
         echo -e "${CYAN}  Введите внешние SNI для порта $PORT_VAL (для завершения - пусто и Enter):${NC}"
         added_sni_count=0
         port_snis_str=""
@@ -1538,6 +1987,10 @@ if [ "$ENABLE_CLASSIC" -eq 1 ]; then
 
             if [[ ! "$C_SNI" =~ ^([a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?\.)+[a-zA-Z]{2,}$ ]]; then
                 warn "    Некорректный формат SNI: '$C_SNI'."
+                continue
+            fi
+            if [ "$C_SNI" = "$PRIMARY_DOMAIN" ] || in_array "$C_SNI" "${STEAL_DOMAINS[@]:-}"; then
+                warn "    ОШИБКА КОЛЛИЗИИ: '$C_SNI' является вашим локальным доменом (Nginx/Steal). Укажите сторонний глобальный SNI!"
                 continue
             fi
 
@@ -1595,7 +2048,7 @@ fi
 
 if prompt_yes_no "Установить Hysteria 2 (UDP)?" "y"; then
     ENABLE_HY2=1
-    prompt_udp_port "  Внешний UDP-порт для Hysteria 2" "$DETECTED_HY2_PORT" HY2_PORT
+    prompt_udp_port "  Внешний UDP-порт для Hysteria 2" "$DETECTED_HY2_PORT" HY2_PORT "xray"
 else
     ENABLE_HY2=0
 fi
@@ -1606,14 +2059,14 @@ if [ "$VIRT_TYPE" = "lxc" ] || [ "$VIRT_TYPE" = "openvz" ] || [ "$VIRT_TYPE" = "
 else
     if prompt_yes_no "Установить НА ТЕХНОЛОГИЯХ ЯДРА нативный сервер AmneziaWG (Bare-Metal awg0)?" "y"; then
         ENABLE_NATIVE_AWG=1
-        prompt_udp_port "  Выделенный UDP-порт для нативного сервера AmneziaWG awg0" "$DETECTED_NATIVE_AWG_PORT" NATIVE_AWG_PORT
+        prompt_udp_port "  Выделенный UDP-порт для нативного сервера AmneziaWG awg0" "$DETECTED_NATIVE_AWG_PORT" NATIVE_AWG_PORT "awg0"
     else
         ENABLE_NATIVE_AWG=0
     fi
 fi
 if prompt_yes_no "Установить AmneziaWG v3.2 в 3X-UI (UDP)?" "y"; then
     ENABLE_AWG_V3=1
-    prompt_udp_port "  Выделенный UDP-порт для AmneziaWG v3.2 (3X-UI)" "$DETECTED_AWG_V3_PORT" AWG_V3_PORT
+    prompt_udp_port "  Выделенный UDP-порт для AmneziaWG v3.2 (3X-UI)" "$DETECTED_AWG_V3_PORT" AWG_V3_PORT "xray"
 else
     ENABLE_AWG_V3=0
 fi
@@ -1629,7 +2082,7 @@ fi
 if [ -z "$DETECTED_AGH_DOM" ] && [ -f /etc/myprivatecloud/sso_agh.json ]; then
     DETECTED_AGH_DOM=$(python3 -c "import json; print(json.load(open('/etc/myprivatecloud/sso_agh.json')).get('domain',''))" 2>/dev/null || echo "")
 fi
-DETECTED_AGH_USER="admin"
+DETECTED_AGH_USER="${AGH_USER:-admin}"
 DETECTED_AGH_PASS=""
 if [ -f /etc/myprivatecloud/sso_agh.json ]; then
     DETECTED_AGH_PASS=$(python3 -c "import json; print(json.load(open('/etc/myprivatecloud/sso_agh.json')).get('pass',''))" 2>/dev/null || echo "")
@@ -1699,21 +2152,29 @@ if [ "$ENABLE_AGH" -eq 1 ]; then
             warn "  ОШИБКА КОЛЛИЗИИ: '$AGH_DOMAIN' уже используется для Steal-REALITY."
             continue
         fi
+        if in_array "$AGH_DOMAIN" "${EXT_SNI_LIST[@]:-}"; then
+            warn "  ОШИБКА КОЛЛИЗИИ: '$AGH_DOMAIN' уже используется как внешний SNI Classic REALITY."
+            continue
+        fi
         break
     done
     if ! in_array "$AGH_DOMAIN" "${ALL_DOMAINS[@]:-}"; then
         ALL_DOMAINS+=("$AGH_DOMAIN")
     fi
     prompt_default "  Логин администратора AdGuard Home" "${DETECTED_AGH_USER:-admin}" AGH_USER
+    if [ "$INSTALL_MODE" = "2" ] && [ "$AGH_INSTALLED" -eq 1 ] && [ -z "$DETECTED_AGH_PASS" ]; then
+        warn "  Действующий пароль AdGuard Home не найден в локальных кешах; при нажатии Enter будет задан новый случайный пароль."
+    fi
     DEFAULT_AG_PASS="${DETECTED_AGH_PASS:-AgHome_$(openssl rand -hex 4)}"
     prompt_default "  Пароль администратора AdGuard Home" "$DEFAULT_AG_PASS" AGH_PASS
+    _def_cid=$(echo "${AGH_CLIENT_ID:-home-router}" | tr '[:upper:]' '[:lower:]' | tr '._' '-')
     while true; do
-        prompt_default "  Секретный ClientID токен для роутера" "${AGH_CLIENT_ID:-home-router}" AGH_CLIENT_ID
-        AGH_CLIENT_ID=$(echo "$AGH_CLIENT_ID" | tr -d '[:space:]')
-        if [[ "$AGH_CLIENT_ID" =~ ^[a-zA-Z0-9._-]+$ ]]; then
+        prompt_default "  Секретный ClientID токен для роутера (строго [a-z0-9-])" "${_def_cid:-home-router}" AGH_CLIENT_ID
+        AGH_CLIENT_ID=$(echo "$AGH_CLIENT_ID" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')
+        if [[ "$AGH_CLIENT_ID" =~ ^[a-z0-9-]+$ ]] && [ "${#AGH_CLIENT_ID}" -ge 3 ]; then
             break
         fi
-        warn "  Некорректный ClientID '$AGH_CLIENT_ID'. Допустимы латиница, цифры, '.', '_' и '-'."
+        warn "  Некорректный ClientID '$AGH_CLIENT_ID'. Допустимы строчные латинские буквы, цифры и '-' (от 3 символов)."
     done
     DEF_AGH_RAM_LOG="n"
     if [ "${AGH_RAM_TELEMETRY:-0}" = "1" ]; then
@@ -1765,14 +2226,14 @@ cfg = {
     "sub_port": os.environ.get("SUB_PORT_ENV", "55443"),
     "sub_path": os.environ.get("SUB_PATH_ENV", "/my-post-key/"),
     "agh_user": os.environ.get("AGH_USER_ENV", "admin"),
-    "agh_pass": os.environ.get("AGH_PASS_ENV", ""),
     "agh_client_id": os.environ.get("AGH_CLIENT_ID_ENV", ""),
     "agh_ram_telemetry": os.environ.get("AGH_RAM_TELEMETRY_ENV", "0") == "1"
 }
+if cfg["enable_agh"] and os.environ.get("AGH_PASS_ENV"):
+    cfg["agh_pass"] = os.environ.get("AGH_PASS_ENV", "")
 tmp_p = "/etc/myprivatecloud/config.json.tmp"
-with open(tmp_p, "w", encoding="utf-8") as f:
+with os.fdopen(os.open(tmp_p, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
     json.dump(cfg, f, indent=2, ensure_ascii=False)
-os.chmod(tmp_p, 0o600)
 os.replace(tmp_p, "/etc/myprivatecloud/config.json")
 EOF_CANON_JSON
 
@@ -1810,7 +2271,7 @@ echo -e "${CYAN}================================================================
 
 log "Обновление пакетных репозиториев..."
 wait_for_apt_lock
-if ! apt-get update -q; then
+if ! apt-get -o DPkg::Lock::Timeout=120 update -q; then
     warn "Сбой apt-get update (возможен неподписанный сторонний PPA). Изоляция списков Amnezia PPA..."
     for apt_f in /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
         [ -f "$apt_f" ] || continue
@@ -1820,22 +2281,7 @@ if ! apt-get update -q; then
     done
     rm -f /etc/apt/keyrings/amnezia.gpg 2>/dev/null || true
     wait_for_apt_lock
-    apt-get update -q || die "Не удалось обновить пакетные репозитории APT."
-fi
-
-if [ "${DO_SYS_UPGRADE:-0}" -eq 1 ]; then
-    patch_amnezia_dkms_kernel_compat
-    if dpkg -s amneziawg-dkms >/dev/null 2>&1 && dpkg -l amneziawg-dkms 2>/dev/null | grep -qE '^i[UHRF]|^r[cF]'; then
-        dpkg --configure -a || true
-    fi
-    log "Неинтерактивное обновление системных библиотек и проверка состояния ядра..."
-    wait_for_apt_lock
-    apt-get upgrade -y -q -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold"
-    apt-get autoremove -y -q
-    apt-get autoclean -y -q
-    if [ -f /var/run/reboot-required ]; then
-        warn "Обнаружено обновление компонентов ядра Linux. Рекомендуется плановая перезагрузка."
-    fi
+    apt-get -o DPkg::Lock::Timeout=120 update -q || die "Не удалось обновить пакетные репозитории APT."
 fi
 
 log "Установка системного набора утилит..."
@@ -1845,23 +2291,17 @@ CORE_PKGS=(
     sudo bash psmisc openssl gnupg sqlite3 jq unzip gawk tar
     python3 python3-bcrypt python3-systemd qrencode fail2ban openssh-client
 )
-if ! apt-get install -y "${CORE_PKGS[@]}" -q >/dev/null 2>&1; then
+if ! apt-get -o DPkg::Lock::Timeout=120 install -y "${CORE_PKGS[@]}" -q >/dev/null 2>&1; then
     warn "Повторная установка системных пакетов с выводом диагностики..."
     wait_for_apt_lock
-    apt-get update -q || true
-    apt-get install -y "${CORE_PKGS[@]}" -q || die "Сбой установки критических системных пакетов."
+    apt-get -o DPkg::Lock::Timeout=120 update -q || true
+    apt-get -o DPkg::Lock::Timeout=120 install -y "${CORE_PKGS[@]}" -q || die "Сбой установки критических системных пакетов."
 fi
 for req_bin in ufw iptables qrencode fail2ban-client; do
     if ! command -v "$req_bin" >/dev/null 2>&1; then
         die "Критическая утилита '$req_bin' не найдена после установки пакетов."
     fi
 done
-
-if [ "${INSTALL_EXTRA_UTILS:-0}" -eq 1 ]; then
-    wait_for_apt_lock
-    apt-get install -y htop iperf3 iftop tcpdump mtr-tiny ncdu vnstat openssh-client -q || true
-    apt-get install -y btop -q 2>/dev/null || true
-fi
 ok "Системные утилиты установлены."
 
 mkdir -p /etc/systemd/journald.conf.d/
@@ -1876,7 +2316,13 @@ mv -f /etc/systemd/journald.conf.d/00-volatile.conf.tmp /etc/systemd/journald.co
 chmod 0644 /etc/systemd/journald.conf.d/00-volatile.conf 2>/dev/null || true
 rm -rf /var/log/journal 2>/dev/null || true
 systemctl restart systemd-journald 2>/dev/null || true
-ok "Политика Zero-Log активирована в RAM (systemd-journald Storage=volatile)."
+if systemctl list-unit-files rsyslog.service >/dev/null 2>&1; then
+    systemctl stop rsyslog.service 2>/dev/null || true
+    systemctl disable rsyslog.service 2>/dev/null || true
+    systemctl mask rsyslog.service 2>/dev/null || true
+fi
+rm -f /var/log/auth.log* /var/log/syslog* /var/log/kern.log* /var/log/daemon.log* 2>/dev/null || true
+ok "Политика Zero-Log активирована в RAM (journald=volatile, rsyslog отключён/замаскирован)."
 
 SYSCTL_IF="${DEFAULT_IF//./\/}"
 mkdir -p /etc/modules-load.d
@@ -1931,10 +2377,8 @@ net.ipv4.tcp_wmem = 4096 65536 67108864
 net.ipv4.udp_rmem_min = 8192
 net.ipv4.udp_wmem_min = 8192
 net.ipv4.udp_mem = 65536 131072 262144
-vm.swappiness = 10
 fs.file-max = 524288
 net.ipv4.tcp_fastopen = 3
-net.netfilter.nf_conntrack_max = 524288
 net.netfilter.nf_conntrack_udp_timeout = 30
 net.netfilter.nf_conntrack_udp_timeout_stream = 120
 net.ipv4.tcp_notsent_lowat = 16384
@@ -1948,6 +2392,18 @@ vm.dirty_background_ratio = 10
 vm.vfs_cache_pressure = 100
 net.core.rps_sock_flow_entries = 32768
 EOF_BBR_SYSCTL
+    printf 'net.netfilter.nf_conntrack_max = %s\n' "${NF_CONNTRACK_MAX:-262144}" >> /etc/sysctl.d/99-hardened-network.conf.tmp
+fi
+
+if has_active_zram && ! has_active_disk_swap; then
+    cat << 'EOF_VM_ZRAM' >> /etc/sysctl.d/99-hardened-network.conf.tmp
+vm.swappiness = 100
+vm.page-cluster = 0
+vm.watermark_boost_factor = 0
+vm.watermark_scale_factor = 125
+EOF_VM_ZRAM
+elif [ "${ENABLE_BBR_TUNING:-0}" -eq 1 ] || has_active_disk_swap; then
+    printf 'vm.swappiness = 10\n' >> /etc/sysctl.d/99-hardened-network.conf.tmp
 fi
 
 if [ "${DISABLE_IPV6:-0}" -eq 1 ]; then
@@ -1975,18 +2431,24 @@ if [ "${ENABLE_BBR_TUNING:-0}" -eq 1 ] && [ "${CPU_CORES:-1}" -le 1 ]; then
     systemctl daemon-reload 2>/dev/null || true
 fi
 if [ "${ENABLE_BBR_TUNING:-0}" -eq 1 ] && [ "${CPU_CORES:-1}" -gt 1 ]; then
-    log "Настройка сквозной балансировки прерываний сетевой карты (RPS/RFS/XPS, маска: 0x$CPU_MASK)..."
-    q_cnt=$({ find /sys/class/net/"$DEFAULT_IF"/queues -maxdepth 1 -type d -name "rx-*" 2>/dev/null || true; } | wc -l)
-    [ "${q_cnt:-1}" -lt 1 ] && q_cnt=1
-    rfs_flow_val=$((32768 / q_cnt))
-    for f in /sys/class/net/"$DEFAULT_IF"/queues/rx-*/rps_cpus /sys/class/net/"$DEFAULT_IF"/queues/tx-*/xps_cpus; do
-        if [ -e "$f" ]; then echo "$CPU_MASK" > "$f" 2>/dev/null || true; fi
-    done
-    for f in /sys/class/net/"$DEFAULT_IF"/queues/rx-*/rps_flow_cnt; do
-        if [ -e "$f" ]; then echo "$rfs_flow_val" > "$f" 2>/dev/null || true; fi
-    done
+    if [ "$VIRT_TYPE" = "lxc" ] || [ "$VIRT_TYPE" = "openvz" ] || [ "$VIRT_TYPE" = "docker" ] || [ ! -w "/sys/class/net/${DEFAULT_IF}/queues/rx-0/rps_cpus" ]; then
+        warn "Балансировка RPS/RFS/XPS пропущена (среда '$VIRT_TYPE' или sysfs очередей недоступен для записи)."
+        systemctl disable --now network-rps.service >/dev/null 2>&1 || true
+        rm -f /etc/systemd/system/network-rps.service 2>/dev/null || true
+        systemctl daemon-reload 2>/dev/null || true
+    else
+        log "Настройка сквозной балансировки прерываний сетевой карты (RPS/RFS/XPS, маска: 0x$CPU_MASK)..."
+        q_cnt=$({ find /sys/class/net/"$DEFAULT_IF"/queues -maxdepth 1 -type d -name "rx-*" 2>/dev/null || true; } | wc -l)
+        [ "${q_cnt:-1}" -lt 1 ] && q_cnt=1
+        rfs_flow_val=$((32768 / q_cnt))
+        for f in /sys/class/net/"$DEFAULT_IF"/queues/rx-*/rps_cpus /sys/class/net/"$DEFAULT_IF"/queues/tx-*/xps_cpus; do
+            if [ -e "$f" ]; then echo "$CPU_MASK" > "$f" 2>/dev/null || true; fi
+        done
+        for f in /sys/class/net/"$DEFAULT_IF"/queues/rx-*/rps_flow_cnt; do
+            if [ -e "$f" ]; then echo "$rfs_flow_val" > "$f" 2>/dev/null || true; fi
+        done
 
-    cat << EOF > /etc/systemd/system/network-rps.service.tmp
+        cat << EOF > /etc/systemd/system/network-rps.service.tmp
 [Unit]
 Description=Network RPS/RFS/XPS Multi-Core Scaling on $DEFAULT_IF
 After=network-online.target
@@ -2000,10 +2462,11 @@ ExecStart=/bin/bash -c 'q_cnt=\$({ find /sys/class/net/$DEFAULT_IF/queues -maxde
 [Install]
 WantedBy=multi-user.target
 EOF
-    mv -f /etc/systemd/system/network-rps.service.tmp /etc/systemd/system/network-rps.service
-    chmod 0644 /etc/systemd/system/network-rps.service 2>/dev/null || true
-    systemctl daemon-reload 2>/dev/null || true
-    systemctl enable --now network-rps.service >/dev/null 2>&1 || true
+        mv -f /etc/systemd/system/network-rps.service.tmp /etc/systemd/system/network-rps.service
+        chmod 0644 /etc/systemd/system/network-rps.service 2>/dev/null || true
+        systemctl daemon-reload 2>/dev/null || true
+        systemctl enable --now network-rps.service >/dev/null 2>&1 || true
+    fi
 fi
 
 cat << 'EOF' > /etc/security/limits.d/99-proxy-limits.conf.tmp
@@ -2022,13 +2485,13 @@ ok "Ядро и лимиты успешно оптимизированы."
 
 log "Настройка параметров безопасности SSH..."
 if [ "${CHANGE_ROOT_PASS:-0}" -eq 1 ] && [ -n "${ROOT_PASSWORD:-}" ]; then
-    echo "root:$ROOT_PASSWORD" | chpasswd
+    printf 'root:%s\n' "$ROOT_PASSWORD" | chpasswd
 fi
 
 if [ "${CREATE_USER:-0}" -eq 1 ] && [ -n "${NEW_USERNAME:-}" ]; then
     if ! id "$NEW_USERNAME" &>/dev/null; then
         adduser --disabled-password --gecos "" "$NEW_USERNAME"
-        echo "$NEW_USERNAME:$NEW_USER_PASS" | chpasswd
+        printf '%s:%s\n' "$NEW_USERNAME" "$NEW_USER_PASS" | chpasswd
         usermod -aG sudo "$NEW_USERNAME"
         printf "%s ALL=(ALL:ALL) ALL\n" "$NEW_USERNAME" > "/etc/sudoers.d/${NEW_USERNAME}.tmp"
         if command -v visudo >/dev/null 2>&1 && ! visudo -cf "/etc/sudoers.d/${NEW_USERNAME}.tmp" >/dev/null 2>&1; then
@@ -2071,11 +2534,13 @@ if [ "${#NOPASSWD_FILES[@]}" -gt 0 ]; then
 fi
 
 KEYS_APPLIED=0
+USER_HOME="/root"
 if [ "${SETUP_KEYS:-0}" -eq 1 ]; then
     TARGET_KEY_USER="root"
-    if [ -n "${NEW_USERNAME:-}" ]; then
+    if [ -n "${NEW_USERNAME:-}" ] && id "$NEW_USERNAME" &>/dev/null; then
         TARGET_KEY_USER="$NEW_USERNAME"
     fi
+    TARGET_KEY_GRP=$(id -gn "$TARGET_KEY_USER" 2>/dev/null || echo "$TARGET_KEY_USER")
     USER_HOME=$(getent passwd "$TARGET_KEY_USER" | cut -d: -f6)
     read -rp "SSH ключи: 1-Сгенерировать Ed25519, 2-Вставить, 3-Пропустить [1]: " KEY_CHOICE
     KEY_CHOICE="${KEY_CHOICE:-1}"
@@ -2101,7 +2566,7 @@ if [ "${SETUP_KEYS:-0}" -eq 1 ]; then
             if ! grep -qxF "$PUB_KEY_VAL" "$USER_HOME/.ssh/authorized_keys" 2>/dev/null; then
                 printf '%s\n' "$PUB_KEY_VAL" >> "$USER_HOME/.ssh/authorized_keys"
             fi
-            chown -R "$TARGET_KEY_USER:$TARGET_KEY_USER" "$USER_HOME/.ssh" 2>/dev/null || true
+            chown -R "${TARGET_KEY_USER}:${TARGET_KEY_GRP}" "$USER_HOME/.ssh" 2>/dev/null || true
             if [ "$GEN_NEW_SSH_KEY" -eq 1 ]; then
                 echo -e "\n${YELLOW}ПРИВАТНЫЙ КЛЮЧ:${NC}"
                 cat "$USER_HOME/.ssh/id_ed25519"
@@ -2110,31 +2575,54 @@ if [ "${SETUP_KEYS:-0}" -eq 1 ]; then
             KEYS_APPLIED=1
         fi
     elif [ "$KEY_CHOICE" = "2" ]; then
-        read -rp "Вставьте публичный ключ: " PUB_INPUT
-        if [ -n "$PUB_INPUT" ]; then
-            touch "$USER_HOME/.ssh/authorized_keys"
-            chmod 600 "$USER_HOME/.ssh/authorized_keys"
-            if ! grep -qxF "$PUB_INPUT" "$USER_HOME/.ssh/authorized_keys" 2>/dev/null; then
-                printf '%s\n' "$PUB_INPUT" >> "$USER_HOME/.ssh/authorized_keys"
+        while true; do
+            read -rp "Вставьте публичный ключ одной строкой ('skip' для пропуска): " PUB_INPUT
+            PUB_INPUT="${PUB_INPUT%$'\r'}"
+            if [ "$PUB_INPUT" = "skip" ] || [ -z "$PUB_INPUT" ]; then
+                warn "Добавление публичного SSH-ключа пропущено."
+                PUB_INPUT=""
+                break
             fi
-            chown -R "$TARGET_KEY_USER:$TARGET_KEY_USER" "$USER_HOME/.ssh" 2>/dev/null || true
-            KEYS_APPLIED=1
-        fi
+            _pub_ok=0
+            if command -v ssh-keygen >/dev/null 2>&1; then
+                if printf '%s\n' "$PUB_INPUT" | ssh-keygen -l -f - >/dev/null 2>&1; then _pub_ok=1; fi
+            elif printf '%s' "$PUB_INPUT" | grep -qE '^(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp|sk-ssh-|sk-ecdsa-)[[:space:]]+[A-Za-z0-9+/=]+'; then
+                _pub_ok=1
+            fi
+            if [ "$_pub_ok" -eq 1 ]; then
+                touch "$USER_HOME/.ssh/authorized_keys"
+                chmod 600 "$USER_HOME/.ssh/authorized_keys"
+                grep -qxF "$PUB_INPUT" "$USER_HOME/.ssh/authorized_keys" 2>/dev/null || printf '%s\n' "$PUB_INPUT" >> "$USER_HOME/.ssh/authorized_keys"
+                chown -R "${TARGET_KEY_USER}:${TARGET_KEY_GRP}" "$USER_HOME/.ssh" 2>/dev/null || true
+                KEYS_APPLIED=1
+                ok "Публичный SSH-ключ валидирован и добавлен для ${TARGET_KEY_USER}."
+                break
+            fi
+            warn "Некорректный формат ключа! Проверьте строку или введите 'skip'."
+        done
     fi
 fi
 
 ufw allow "${TARGET_SSH_PORT}/tcp" comment 'SSH Target Port' >/dev/null 2>&1 || true
 
-if [ -f /etc/ssh/sshd_config ]; then
-    sed -i -E 's/^[#[:space:]]*Port [0-9]+/Port '"$TARGET_SSH_PORT"'/' /etc/ssh/sshd_config || true
-    if ! head -n 5 /etc/ssh/sshd_config 2>/dev/null | grep -qE '^Include /etc/ssh/sshd_config\.d/\*\.conf'; then
-        sed -i -E '/^[[:space:]]*Include[[:space:]]+\/etc\/ssh\/sshd_config\.d\/\*\.conf/d' /etc/ssh/sshd_config
-        if [ -s /etc/ssh/sshd_config ]; then
-            sed -i '1i Include /etc/ssh/sshd_config.d/*.conf' /etc/ssh/sshd_config
-        else
-            printf 'Include /etc/ssh/sshd_config.d/*.conf\n' > /etc/ssh/sshd_config
-        fi
+mkdir -p /etc/ssh/sshd_config.d/
+SSH_BAK_DIR=$(mktemp -d /tmp/ssh_cfg_bak.XXXXXX)
+if [ -f /etc/ssh/sshd_config ]; then cp -a /etc/ssh/sshd_config "${SSH_BAK_DIR}/sshd_config"; fi
+if [ -d /etc/ssh/sshd_config.d ]; then cp -a /etc/ssh/sshd_config.d "${SSH_BAK_DIR}/sshd_config.d"; fi
+
+if [ -s /etc/ssh/sshd_config ]; then
+    if awk 'BEGIN{m=0;f=0} /^[[:space:]]*Match[[:space:]]/{m=1} !m && /^[[:space:]]*Port[[:space:]]+[0-9]+/{f=1} END{exit !f}' /etc/ssh/sshd_config; then
+        awk -v port="$TARGET_SSH_PORT" 'BEGIN{m=0} /^[[:space:]]*Match[[:space:]]/{m=1} { if (!m && $0 ~ /^[[:space:]]*Port[[:space:]]+[0-9]+/) { print "Port " port } else { print $0 } }' /etc/ssh/sshd_config > /etc/ssh/sshd_config.tmp
+        chmod 0644 /etc/ssh/sshd_config.tmp
+        mv -f /etc/ssh/sshd_config.tmp /etc/ssh/sshd_config
     fi
+    if ! head -n 1 /etc/ssh/sshd_config 2>/dev/null | grep -qE '^[[:space:]]*Include[[:space:]]+/etc/ssh/sshd_config\.d/\*\.conf'; then
+        sed -i -E '/^[[:space:]]*Include[[:space:]]+\/etc\/ssh\/sshd_config\.d\/\*\.conf/d' /etc/ssh/sshd_config
+        if [ -s /etc/ssh/sshd_config ]; then sed -i '1i Include /etc/ssh/sshd_config.d/*.conf' /etc/ssh/sshd_config; else printf 'Include /etc/ssh/sshd_config.d/*.conf\n' > /etc/ssh/sshd_config; fi
+    fi
+elif [ ! -f /etc/ssh/sshd_config ]; then
+    printf 'Include /etc/ssh/sshd_config.d/*.conf\nPort %s\n' "$TARGET_SSH_PORT" > /etc/ssh/sshd_config
+    chmod 0644 /etc/ssh/sshd_config
 fi
 
 SSH_SERVICE=$(get_ssh_service_name)
@@ -2143,33 +2631,21 @@ systemctl disable ssh.socket 2>/dev/null || true
 systemctl enable "$SSH_SERVICE.service" 2>/dev/null || true
 
 HAS_SSH_AUTH_KEYS=0
-ROOT_HAS_KEYS=0
-if [ -s /root/.ssh/authorized_keys ] && grep -qE '^(ssh-(ed25519|rsa)|ecdsa-sha2-|sk-ssh-)' /root/.ssh/authorized_keys 2>/dev/null; then
-    ROOT_HAS_KEYS=1
-    HAS_SSH_AUTH_KEYS=1
-fi
-if [ "$HAS_SSH_AUTH_KEYS" -eq 0 ]; then
-    for ak_file in /home/*/.ssh/authorized_keys; do
-        if [ -s "$ak_file" ] && grep -qE '^(ssh-(ed25519|rsa)|ecdsa-sha2-|sk-ssh-)' "$ak_file" 2>/dev/null; then
-            HAS_SSH_AUTH_KEYS=1
-            break
-        fi
-    done
-fi
+for ak_file in /root/.ssh/authorized_keys /home/*/.ssh/authorized_keys "${USER_HOME:-/root}/.ssh/authorized_keys"; do
+    if [ -s "$ak_file" ] && grep -qE '^(ssh-(ed25519|rsa)|ecdsa-sha2-|sk-ssh-|sk-ecdsa-)' "$ak_file" 2>/dev/null; then
+        HAS_SSH_AUTH_KEYS=1
+        break
+    fi
+done
 
-mkdir -p /etc/ssh/sshd_config.d/
-rm -f /etc/ssh/sshd_config.d/99-hardening.conf
-HARDENING_BAK=""
-if [ -f /etc/ssh/sshd_config.d/00-hardening.conf ]; then
-    HARDENING_BAK="/etc/ssh/sshd_config.d/00-hardening.conf.bak"
-    cp -a /etc/ssh/sshd_config.d/00-hardening.conf "$HARDENING_BAK"
-fi
+SSH_HARD_FILE="/etc/ssh/sshd_config.d/00-00-hardening.conf"
+rm -f "${SSH_HARD_FILE}.tmp" /etc/ssh/sshd_config.d/99-hardening.conf
 
 SSH_ADDR_FAMILY="any"
 if [ "${DISABLE_IPV6:-0}" -eq 1 ]; then
     SSH_ADDR_FAMILY="inet"
 fi
-cat << EOF > /etc/ssh/sshd_config.d/00-hardening.conf.tmp
+cat << EOF_SSH_HEAD > "${SSH_HARD_FILE}.tmp"
 Port $TARGET_SSH_PORT
 AddressFamily $SSH_ADDR_FAMILY
 PubkeyAuthentication yes
@@ -2177,7 +2653,7 @@ PermitEmptyPasswords no
 MaxAuthTries 3
 LoginGraceTime 30
 X11Forwarding no
-EOF
+EOF_SSH_HEAD
 
 SSH_PWD_DISABLED=0
 ROOT_PROHIBIT_PWD=0
@@ -2185,75 +2661,78 @@ SSH_NO_KEYS_WARN=0
 if [ "$KEYS_APPLIED" -eq 1 ] || [ "$HAS_SSH_AUTH_KEYS" -eq 1 ]; then
     DEF_PWD_DISABLE="y"
     if prompt_yes_no "Отключить вход по паролю SSH (PasswordAuthentication no)?" "$DEF_PWD_DISABLE"; then
-        cat << 'EOF' >> /etc/ssh/sshd_config.d/00-hardening.conf.tmp
+        cat << 'EOF_SSH_NO_PWD' >> "${SSH_HARD_FILE}.tmp"
 PermitRootLogin prohibit-password
 PasswordAuthentication no
 KbdInteractiveAuthentication no
 AuthenticationMethods publickey
 UsePAM yes
-EOF
+EOF_SSH_NO_PWD
         SSH_PWD_DISABLED=1
         ROOT_PROHIBIT_PWD=1
+    else
+        warn "Вход по паролю оставлен включенным (PermitRootLogin yes, PasswordAuthentication yes)."
     fi
 else
     SSH_NO_KEYS_WARN=1
     warn "Публичные ключи SSH в authorized_keys не найдены! Парольный вход сохранён во избежание блокировки доступа."
 fi
 
-if [ "$ROOT_PROHIBIT_PWD" -eq 0 ]; then
-    if [ "$ROOT_HAS_KEYS" -eq 1 ] || { [ -f /etc/ssh/sshd_config.d/00-hardening.conf ] && grep -qiE '^\s*PermitRootLogin\s+(prohibit-password|without-password|no)\b' /etc/ssh/sshd_config.d/00-hardening.conf; }; then
-        printf 'PermitRootLogin prohibit-password\n' >> /etc/ssh/sshd_config.d/00-hardening.conf.tmp
-        ROOT_PROHIBIT_PWD=1
-    fi
+if [ "$SSH_PWD_DISABLED" -eq 0 ]; then
+    cat << 'EOF_SSH_ALLOW_PWD' >> "${SSH_HARD_FILE}.tmp"
+PermitRootLogin yes
+PasswordAuthentication yes
+KbdInteractiveAuthentication yes
+AuthenticationMethods any
+UsePAM yes
+EOF_SSH_ALLOW_PWD
 fi
 
-mv -f /etc/ssh/sshd_config.d/00-hardening.conf.tmp /etc/ssh/sshd_config.d/00-hardening.conf
-chmod 0644 /etc/ssh/sshd_config.d/00-hardening.conf 2>/dev/null || true
+mv -f "${SSH_HARD_FILE}.tmp" "$SSH_HARD_FILE"
+chmod 0600 "$SSH_HARD_FILE"
+rm -f /etc/ssh/sshd_config.d/00-hardening.conf /etc/ssh/sshd_config.d/00-hardening.conf.bak
 
 mkdir -p /run/sshd
-if [ "$SSH_PWD_DISABLED" -eq 1 ] || [ "$ROOT_PROHIBIT_PWD" -eq 1 ]; then
+if [ "$SSH_PWD_DISABLED" -eq 1 ]; then
     for scf in /etc/ssh/sshd_config.d/*.conf; do
-        if [ ! -f "$scf" ] || [ "$scf" = "/etc/ssh/sshd_config.d/00-hardening.conf" ]; then
-            continue
-        fi
-        if [ "$SSH_PWD_DISABLED" -eq 1 ]; then
-            sed -i -E 's/^[[:space:]]*PasswordAuthentication[[:space:]]+yes\b.*/PasswordAuthentication no/I; s/^[[:space:]]*PermitRootLogin[[:space:]]+yes\b.*/PermitRootLogin prohibit-password/I' "$scf" 2>/dev/null || true
-        else
-            sed -i -E 's/^[[:space:]]*PermitRootLogin[[:space:]]+yes\b.*/PermitRootLogin prohibit-password/I' "$scf" 2>/dev/null || true
-        fi
+        if [ ! -f "$scf" ] || [ "$scf" = "$SSH_HARD_FILE" ]; then continue; fi
+        sed -i -E 's/^[[:space:]]*PasswordAuthentication[[:space:]]+yes\b.*/PasswordAuthentication no/I; s/^[[:space:]]*KbdInteractiveAuthentication[[:space:]]+yes\b.*/KbdInteractiveAuthentication no/I; s/^[[:space:]]*ChallengeResponseAuthentication[[:space:]]+yes\b.*/ChallengeResponseAuthentication no/I; s/^[[:space:]]*PermitRootLogin[[:space:]]+yes\b.*/PermitRootLogin prohibit-password/I' "$scf" 2>/dev/null || true
     done
     if /usr/sbin/sshd -T 2>/dev/null | grep -qiE '^(passwordauthentication yes|permitrootlogin yes)$'; then
         if [ -f /etc/ssh/sshd_config ]; then
-            if [ "$SSH_PWD_DISABLED" -eq 1 ]; then
-                sed -i -E 's/^[#[:space:]]*PasswordAuthentication[[:space:]]+yes\b.*/PasswordAuthentication no/I; s/^[#[:space:]]*PermitRootLogin[[:space:]]+yes\b.*/PermitRootLogin prohibit-password/I' /etc/ssh/sshd_config 2>/dev/null || true
-            else
-                sed -i -E 's/^[#[:space:]]*PermitRootLogin[[:space:]]+yes\b.*/PermitRootLogin prohibit-password/I' /etc/ssh/sshd_config 2>/dev/null || true
-            fi
+            sed -i -E 's/^[[:space:]]*PasswordAuthentication[[:space:]]+yes\b.*/PasswordAuthentication no/I; s/^[[:space:]]*KbdInteractiveAuthentication[[:space:]]+yes\b.*/KbdInteractiveAuthentication no/I; s/^[[:space:]]*ChallengeResponseAuthentication[[:space:]]+yes\b.*/ChallengeResponseAuthentication no/I; s/^[[:space:]]*PermitRootLogin[[:space:]]+yes\b.*/PermitRootLogin prohibit-password/I' /etc/ssh/sshd_config 2>/dev/null || true
         fi
     fi
 fi
 
 if /usr/sbin/sshd -t; then
-    if [ -n "$HARDENING_BAK" ]; then
-        rm -f "$HARDENING_BAK"
-    fi
     systemctl restart "$SSH_SERVICE.service" || true
     ok "Служба SSH перезапущена на порту $TARGET_SSH_PORT."
-    if [ "$ROOT_PROHIBIT_PWD" -eq 1 ] && /usr/sbin/sshd -T 2>/dev/null | grep -qiE '^permitrootlogin[[:space:]]+yes$'; then
-        warn "sshd -T сообщает permitrootlogin yes; проверьте конфликты в /etc/ssh/sshd_config."
-    fi
-    if [ "$SSH_PWD_DISABLED" -eq 1 ] && /usr/sbin/sshd -T 2>/dev/null | grep -qiE '^passwordauthentication[[:space:]]+yes$'; then
-        warn "sshd -T сообщает passwordauthentication yes; проверьте конфликты в /etc/ssh/sshd_config."
+    if [ "$SSH_PWD_DISABLED" -eq 1 ]; then
+        if /usr/sbin/sshd -T 2>/dev/null | grep -qiE '^permitrootlogin[[:space:]]+yes$'; then
+            warn "sshd -T сообщает permitrootlogin yes; проверьте конфликты в /etc/ssh/sshd_config."
+        fi
+        if /usr/sbin/sshd -T 2>/dev/null | grep -qiE '^passwordauthentication[[:space:]]+yes$'; then
+            warn "sshd -T сообщает passwordauthentication yes; проверьте конфликты в /etc/ssh/sshd_config."
+        fi
+    else
+        if /usr/sbin/sshd -T 2>/dev/null | grep -qiE '^passwordauthentication[[:space:]]+no$'; then
+            warn "sshd -T сообщает passwordauthentication no; проверьте файлы до Include в /etc/ssh/sshd_config."
+        fi
+        if /usr/sbin/sshd -T 2>/dev/null | grep -qiE '^permitrootlogin[[:space:]]+(prohibit-password|without-password|no)$'; then
+            warn "sshd -T сообщает запрет пароля root; проверьте файлы до Include в /etc/ssh/sshd_config."
+        fi
+        if /usr/sbin/sshd -T 2>/dev/null | grep -qiE '^authenticationmethods[[:space:]]+publickey$'; then
+            warn "sshd -T сообщает authenticationmethods publickey; проверьте файлы до Include в /etc/ssh/sshd_config."
+        fi
     fi
 else
-    warn "Ошибка конфигурации SSH! Откат изменений."
-    if [ -n "$HARDENING_BAK" ] && [ -f "$HARDENING_BAK" ]; then
-        mv -f "$HARDENING_BAK" /etc/ssh/sshd_config.d/00-hardening.conf
-    else
-        rm -f /etc/ssh/sshd_config.d/00-hardening.conf
-    fi
-    systemctl restart "$SSH_SERVICE.service" || true
+    warn "Ошибка конфигурации SSH! Полный откат /etc/ssh/sshd_config и sshd_config.d."
+    if [ -f "${SSH_BAK_DIR}/sshd_config" ]; then cp -a "${SSH_BAK_DIR}/sshd_config" /etc/ssh/sshd_config; fi
+    if [ -d "${SSH_BAK_DIR}/sshd_config.d" ]; then rm -rf /etc/ssh/sshd_config.d && cp -a "${SSH_BAK_DIR}/sshd_config.d" /etc/ssh/sshd_config.d; fi
+    if /usr/sbin/sshd -t >/dev/null 2>&1; then systemctl restart "$SSH_SERVICE.service" || true; fi
 fi
+rm -rf "${SSH_BAK_DIR:-}"
 
 if command -v fail2ban-client >/dev/null 2>&1; then
     F2B_BACKEND="systemd"
@@ -2412,7 +2891,7 @@ EOF
     chmod 0644 /etc/apt/preferences.d/99nginx 2>/dev/null || true
 
     wait_for_apt_lock
-    if apt-get update -q -o Dir::Etc::sourcelist="sources.list.d/nginx.list" -o Dir::Etc::sourceparts="-" -o APT::Get::List-Cleanup="0" >/dev/null 2>&1; then
+    if apt-get -o DPkg::Lock::Timeout=120 update -q -o Dir::Etc::sourcelist="sources.list.d/nginx.list" -o Dir::Etc::sourceparts="-" -o APT::Get::List-Cleanup="0" >/dev/null 2>&1; then
         USE_OFFICIAL_NGINX_REPO=1
         ok "Репозиторий Nginx Mainline ($NGINX_REPO_CODENAME) верифицирован."
     else
@@ -2447,9 +2926,13 @@ if [ "$USE_OFFICIAL_NGINX_REPO" -eq 1 ]; then
         if [ -d /etc/nginx/sites-enabled ]; then cp -a /etc/nginx/sites-enabled "$NGINX_PRE_BAK/" 2>/dev/null || true; fi
         if [ -d /etc/nginx/sites-available ]; then cp -a /etc/nginx/sites-available "$NGINX_PRE_BAK/" 2>/dev/null || true; fi
         ROLLBACK_ACTIVE=1
-        apt-get remove -y -q "${CONFLICT_NGINX_PKGS[@]}" || true
+        if apt-get -o DPkg::Lock::Timeout=120 remove -y -q "${CONFLICT_NGINX_PKGS[@]}"; then
+            NGINX_PKG_REMOVED=1
+        fi
     fi
-    apt-get install -y -q -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" nginx
+    wait_for_apt_lock
+    apt-get -o DPkg::Lock::Timeout=120 install -y -q -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" nginx
+    NGINX_PKG_REMOVED=0
     ok "Nginx Mainline ($CANDIDATE_NGINX_VER) успешно актуализирован/установлен."
 else
     if [ "$EXISTING_NGINX_VER" != "0" ] && is_cve_safe_nginx "$EXISTING_NGINX_VER"; then
@@ -2657,7 +3140,8 @@ gen_emergency_selfsigned() {
         openssl req -x509 -nodes -newkey rsa:2048 -days 365 \
             -keyout "${SSL_BASE_DIR}/$dom/privkey.pem" \
             -out "${SSL_BASE_DIR}/$dom/fullchain.pem" \
-            -subj "/CN=$dom" >/dev/null 2>&1
+            -subj "/CN=$dom" \
+            -addext "subjectAltName=DNS:$dom" >/dev/null 2>&1
     )
     chmod 644 "${SSL_BASE_DIR}/$dom/fullchain.pem"
     chmod 600 "${SSL_BASE_DIR}/$dom/privkey.pem"
@@ -2666,7 +3150,7 @@ gen_emergency_selfsigned() {
 if [ "$SSL_ENGINE_CHOICE" = "1" ]; then
     log "Настройка Certbot через системный APT..."
     wait_for_apt_lock
-    apt-get install -y certbot -q
+    apt-get -o DPkg::Lock::Timeout=120 install -y certbot -q
 
     mkdir -p /etc/letsencrypt
     if [ -n "$LE_EMAIL" ]; then
@@ -2734,12 +3218,21 @@ chmod 755 /etc/letsencrypt /etc/letsencrypt/live /etc/letsencrypt/archive 2>/dev
 chmod 644 /etc/letsencrypt/live/*/* 2>/dev/null || true
 find /etc/letsencrypt/live/ -name "privkey.pem" -exec chmod 600 {} + 2>/dev/null || true
 systemctl reload nginx
+systemctl try-restart x-ui 2>/dev/null || true
 EOF
     mv -f /etc/letsencrypt/renewal-hooks/deploy/nginx-reload.sh.tmp /etc/letsencrypt/renewal-hooks/deploy/nginx-reload.sh
     chmod 0755 /etc/letsencrypt/renewal-hooks/deploy/nginx-reload.sh 2>/dev/null || true
 else
     log "Выпуск SSL через acme.sh..."
-    curl -fsSL https://get.acme.sh | sh -s email="${LE_EMAIL:-admin@$PRIMARY_DOMAIN}"
+    ACME_INST="/tmp/acme-install.sh"
+    rm -f "$ACME_INST"
+    download_asset "$ACME_INST" "https://get.acme.sh" "https://raw.githubusercontent.com/acmesh-official/acme.sh/master/acme.sh" || die "Не удалось загрузить установщик acme.sh."
+    if ! head -n 5 "$ACME_INST" | grep -qE '^#!/' || ! bash -n "$ACME_INST" 2>/dev/null; then
+        rm -f "$ACME_INST"
+        die "Загруженный скрипт acme.sh не прошёл проверку целостности."
+    fi
+    sh "$ACME_INST" email="${LE_EMAIL:-admin@$PRIMARY_DOMAIN}"
+    rm -f "$ACME_INST"
     _ACME="${HOME:-/root}/.acme.sh/acme.sh"
     chmod +x "$_ACME"
     "$_ACME" --register-account -m "${LE_EMAIL:-admin@$PRIMARY_DOMAIN}" --server letsencrypt >/dev/null 2>&1 || true
@@ -2757,7 +3250,7 @@ else
             "$_ACME" --install-cert -d "$dom" \
                 --key-file "/etc/ssl/acme/$dom/privkey.pem" \
                 --fullchain-file "/etc/ssl/acme/$dom/fullchain.pem" \
-                --reloadcmd "chmod 755 /etc/ssl/acme/$dom; chmod 644 /etc/ssl/acme/$dom/*; chmod 600 /etc/ssl/acme/$dom/privkey.pem; systemctl reload nginx"
+                --reloadcmd "chmod 755 /etc/ssl/acme/$dom; chmod 644 /etc/ssl/acme/$dom/*; chmod 600 /etc/ssl/acme/$dom/privkey.pem; systemctl reload nginx; systemctl try-restart x-ui 2>/dev/null || true"
             ok "Сертификат для $dom получен."
         else
             warn "Ошибка выпуска SSL через acme.sh для $dom."
@@ -2852,6 +3345,32 @@ EOF
         fi
     fi
     if [ "$ENABLE_AGH" -eq 1 ]; then
+        AGH_CHK="/tmp/agh_checksums.txt"
+        rm -f "$AGH_CHK"
+        if [ "$GEO_PROFILE" = "1" ]; then
+            AGH_CHK_URLS=(
+                "https://ghfast.top/https://github.com/AdguardTeam/AdGuardHome/releases/latest/download/checksums.txt"
+                "https://ghproxy.net/https://github.com/AdguardTeam/AdGuardHome/releases/latest/download/checksums.txt"
+                "https://github.com/AdguardTeam/AdGuardHome/releases/latest/download/checksums.txt"
+            )
+        else
+            AGH_CHK_URLS=(
+                "https://static.adguard.com/adguardhome/release/checksums.txt"
+                "https://github.com/AdguardTeam/AdGuardHome/releases/latest/download/checksums.txt"
+            )
+        fi
+        if download_asset "$AGH_CHK" "${AGH_CHK_URLS[@]}"; then
+            EXP_AGH_SHA=$(awk -v fn="AdGuardHome_linux_${AGH_ARCH}.tar.gz" '$2 ~ fn {print $1; exit}' "$AGH_CHK" 2>/dev/null || true)
+            ACT_AGH_SHA=$(sha256sum "$AGH_TAR" | awk '{print $1}')
+            if [ -n "$EXP_AGH_SHA" ] && [ "$EXP_AGH_SHA" != "$ACT_AGH_SHA" ]; then
+                rm -f "$AGH_TAR" "$AGH_CHK"
+                die "КРИТИЧЕСКАЯ ОШИБКА SUPPLY CHAIN: SHA-256 AdGuardHome ($ACT_AGH_SHA) != checksums.txt ($EXP_AGH_SHA)!"
+            fi
+            [ -n "$EXP_AGH_SHA" ] && ok "Контрольная сумма SHA-256 AdGuard Home верифицирована ($ACT_AGH_SHA)."
+        else
+            warn "Файл checksums.txt для AdGuard Home недоступен; проверка SHA-256 пропущена."
+        fi
+        rm -f "$AGH_CHK"
         systemctl stop AdGuardHome 2>/dev/null || true
         tar -zxvf "$AGH_TAR" -C /opt/ >/dev/null
         rm -f "$AGH_TAR"
@@ -2872,11 +3391,15 @@ EOF
     - \"h3://cloudflare-dns.com/dns-query\""
         fi
 
-        # Динамический расчет bind_hosts: исключает падение AGH при выключенном Native AWG
+        # На этапе Фазы 2 awg0 (10.9.0.1) ещё не поднят: привязываем 127.0.0.1, а 10.9.0.1 добавляется в Фазе 4 после старта awg0
         AGH_BIND_HOSTS="    - 127.0.0.1"
-        if [ "${ENABLE_NATIVE_AWG:-0}" -eq 1 ]; then
-            AGH_BIND_HOSTS="${AGH_BIND_HOSTS}
-    - 10.9.0.1"
+        AGH_BOOT_DNS="    - 9.9.9.11
+    - 8.8.4.4
+    - 1.0.0.1"
+        if [ "$GEO_PROFILE" = "1" ]; then
+            AGH_BOOT_DNS="    - 77.88.8.8
+    - 77.88.8.1
+${AGH_BOOT_DNS}"
         fi
 
         AGH_QL_ENABLED="false"
@@ -2890,6 +3413,14 @@ EOF
             AGH_QL_INTERVAL="24h"
             AGH_QL_SIZE_MEM="200"
             AGH_STAT_ENABLED="true"
+        fi
+
+        if [ "$INSTALL_MODE" = "1" ] && [ -f /opt/AdGuardHome/AdGuardHome.yaml ]; then
+            if prompt_yes_no "Обнаружен прежний конфиг /opt/AdGuardHome/AdGuardHome.yaml. Сбросить его (Clean Install)?" "y"; then
+                cp -a /opt/AdGuardHome/AdGuardHome.yaml /opt/AdGuardHome/AdGuardHome.yaml.pre_clean.bak 2>/dev/null || true
+                chmod 0600 /opt/AdGuardHome/AdGuardHome.yaml.pre_clean.bak 2>/dev/null || true
+                rm -f /opt/AdGuardHome/AdGuardHome.yaml
+            fi
         fi
 
         if [ ! -f /opt/AdGuardHome/AdGuardHome.yaml ]; then
@@ -2922,9 +3453,7 @@ ${AGH_BIND_HOSTS}
   port: 53
   upstream_mode: parallel
   bootstrap_dns:
-    - 9.9.9.11
-    - 8.8.4.4
-    - 1.0.0.1
+${AGH_BOOT_DNS}
   ratelimit: 0
   cache_size: 8388608
   cache_optimistic: true
@@ -3158,8 +3687,10 @@ if "tls" in sec_map:
 # 5. dns
 ensure_section("dns", ["dns:\n", "  port: 53\n"])
 d_lines = sec_map["dns"]
-bind_block = ["  bind_hosts:\n", "    - 127.0.0.1\n"] + (["    - 10.9.0.1\n"] if en_nawg else [])
+bind_block = ["  bind_hosts:\n", "    - 127.0.0.1\n"]
 d_lines = replace_subblock(d_lines, "bind_hosts", bind_block)
+if os.environ.get("GEO_PROFILE", "2") == "1":
+    d_lines = replace_subblock(d_lines, "bootstrap_dns", ["  bootstrap_dns:\n", "    - 77.88.8.8\n", "    - 77.88.8.1\n", "    - 9.9.9.11\n", "    - 8.8.4.4\n", "    - 1.0.0.1\n"])
 
 req_proxies = ["127.0.0.1/32", "10.8.1.0/24", "10.8.2.0/24", "10.8.3.0/24", "10.9.0.0/24"]
 cur_proxies = get_list_items(d_lines, "trusted_proxies")
@@ -3225,9 +3756,8 @@ for sn in sec_order:
         lines_s[-1] += "\n"
     out_all.extend(lines_s)
 
-with open(yaml_p + ".tmp", "w", encoding="utf-8") as f:
+with os.fdopen(os.open(yaml_p + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
     f.writelines(out_all)
-os.chmod(yaml_p + ".tmp", 0o600)
 os.replace(yaml_p + ".tmp", yaml_p)
 EOF_AGH_YAML_AC
         fi
@@ -3436,13 +3966,18 @@ data = {
     "domain": os.environ.get("AGH_DOMAIN_ENV", "")
 }
 tmp_p = "/etc/myprivatecloud/sso_agh.json.tmp"
-with open(tmp_p, "w", encoding="utf-8") as f:
+with os.fdopen(os.open(tmp_p, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
     json.dump(data, f, indent=2, ensure_ascii=False)
-os.chmod(tmp_p, 0o600)
 os.replace(tmp_p, "/etc/myprivatecloud/sso_agh.json")
 EOF_SSO_AGH
 
-        ok "AdGuard Home DoH активен на 127.0.0.1:53$([ "${ENABLE_NATIVE_AWG:-0}" -eq 1 ] && echo " и 10.9.0.1:53")."
+        ok "AdGuard Home DoH активен на 127.0.0.1:53."
+    fi
+fi
+if [ "${ENABLE_AGH:-0}" -eq 0 ] && [ -s /tmp/resolv.conf.pre_geo_bak.symlink ]; then
+    if systemctl is-active --quiet systemd-resolved 2>/dev/null; then
+        restore_resolv_backup
+        ok "Исходный симлинк /etc/resolv.conf (systemd-resolved) восстановлен (AdGuard Home отключён)."
     fi
 fi
 
@@ -3625,6 +4160,7 @@ header {
     border-radius: 14px; color: #fff; font-size: 14px; outline: none; transition: all 0.2s ease;
 }
 .form-control:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(168, 199, 250, 0.2); }
+.btn:focus-visible, .btn-header-auth:focus-visible, .modal-close:focus-visible, .hub-card:focus-visible, .form-control:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .alert-box {
     background: rgba(239, 68, 68, 0.12); border: 1px solid rgba(239, 68, 68, 0.3); color: #fca5a5;
     padding: 12px 14px; border-radius: 12px; font-size: 13px; margin-bottom: 20px; display: none; align-items: center; gap: 10px;
@@ -3741,7 +4277,8 @@ const I18N = {
         toast_auth_ok_title: "Авторизация успешна",
         toast_auth_ok_desc: "Сессия подтверждена. Добро пожаловать в консоль хранилища.",
         toast_err_conn: "Ошибка защищенного соединения с контроллером кластера.",
-        toast_err_unauth: "Недействительный токен кластера или ключ авторизации узла."
+        toast_err_unauth: "Недействительный токен кластера или ключ авторизации узла.",
+        btn_logout: "Выйти из сессии"
     },
     en: {
         doc_title: "My Private Cloud",
@@ -3787,7 +4324,8 @@ const I18N = {
         toast_auth_ok_title: "Authorization Successful",
         toast_auth_ok_desc: "Session verified. Welcome to storage console.",
         toast_err_conn: "Secure connection error to cluster controller.",
-        toast_err_unauth: "Invalid cluster token or node authorization key."
+        toast_err_unauth: "Invalid cluster token or node authorization key.",
+        btn_logout: "Sign Out"
     }
 };
 
@@ -3827,11 +4365,22 @@ function showToast(title, desc) {
 function openAuthModal(title) {
     const dict = I18N[activeLang] || I18N.en;
     const modalTitle = document.getElementById("modalTitle");
+    const modalDesc = document.getElementById("modalDesc");
     const errAlert = document.getElementById("errorAlert");
     const authModal = document.getElementById("authModal");
+    const formEl = document.getElementById("authForm");
+    const hubEl = document.getElementById("hubContainer");
     if (!authModal) return;
-    if (modalTitle) modalTitle.innerText = title || dict.modal_auth_title;
     if (errAlert) errAlert.style.display = "none";
+    if (authenticatedSession && authenticatedSession.services) {
+        renderAdminHub(authenticatedSession.services);
+        authModal.classList.add("active");
+        return;
+    }
+    if (formEl) formEl.style.display = "";
+    if (hubEl) hubEl.style.display = "none";
+    if (modalTitle) modalTitle.innerText = title || dict.modal_auth_title;
+    if (modalDesc) modalDesc.innerText = dict.modal_auth_desc;
     authModal.classList.add("active");
     setTimeout(() => { document.getElementById("cloudUser")?.focus(); }, 100);
 }
@@ -3840,24 +4389,45 @@ function closeAuthModal() {
     document.getElementById("authModal")?.classList.remove("active");
 }
 
+async function logoutAdminHub() {
+    if (authenticatedSession && authenticatedSession.token) {
+        try {
+            await fetch("/api/v1/myprivatecloud/logout", {
+                method: "POST",
+                headers: { "Authorization": "Bearer " + authenticatedSession.token }
+            });
+        } catch (e) {}
+    }
+    authenticatedSession = null;
+    currentNodePeers = [];
+    const btn = document.getElementById("submitBtn");
+    const dict = I18N[activeLang] || I18N.en;
+    if (btn) { btn.disabled = false; btn.innerHTML = dict.btn_submit_auth; }
+    const keyInput = document.getElementById("cloudKey");
+    if (keyInput) keyInput.value = "";
+    const hubEl = document.getElementById("hubContainer");
+    if (hubEl) { hubEl.innerHTML = ""; hubEl.style.display = "none"; }
+    const formEl = document.getElementById("authForm");
+    if (formEl) formEl.style.display = "";
+    const modalTitle = document.getElementById("modalTitle");
+    const modalDesc = document.getElementById("modalDesc");
+    if (modalTitle) modalTitle.innerText = dict.modal_auth_title;
+    if (modalDesc) modalDesc.innerText = dict.modal_auth_desc;
+    closeAuthModal();
+}
+
 let authenticatedSession = null;
 let currentNodePeers = [];
 
 function renderAdminHub(services) {
-    const modalHeader = document.querySelector("#authModal .modal-header");
+    const modalTitle = document.getElementById("modalTitle");
+    const modalDesc = document.getElementById("modalDesc");
     const modalBody = document.querySelector("#authModal .modal-card");
     if (!modalBody) return;
 
     const dict = I18N[activeLang] || I18N.en;
-    modalHeader.innerHTML = \`
-        <div>
-            <h2>\${dict.hub_title}</h2>
-            <p>\${dict.hub_desc}</p>
-        </div>
-        <button type="button" class="modal-close" data-action="close-hub" aria-label="\${dict.btn_close}">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="20" height="20"><path d="M18 6L6 18M6 6l12 12"/></svg>
-        </button>
-    \`;
+    if (modalTitle) modalTitle.innerText = dict.hub_title;
+    if (modalDesc) modalDesc.innerText = dict.hub_desc;
 
     let aghCard = "";
     if (services.agh_enabled && services.agh_url) {
@@ -3897,6 +4467,7 @@ function renderAdminHub(services) {
         modalBody.appendChild(hubContainer);
     }
 
+    hubContainer.style.display = "";
     hubContainer.innerHTML = \`
         <div class="hub-grid">
             <a href="\${escapeHtml(services.panel_url)}" target="_blank" rel="noopener noreferrer" class="hub-card">
@@ -3908,6 +4479,9 @@ function renderAdminHub(services) {
             </a>
             \${nodeCard}
             \${aghCard}
+        </div>
+        <div class="dialog-actions">
+            <button type="button" class="btn btn-outline btn-toolbar" data-action="logout-hub">\${dict.btn_logout}</button>
         </div>
     \`;
 }
@@ -3941,9 +4515,9 @@ async function openNodeManager() {
                     <td>&darr; \${safeRx} / &uarr; \${safeTx}</td>
                     <td class="actions-cell">
                         <div class="actions-group">
-                            <button class="btn btn-mini" data-action="show-qr" data-key="\${safeKey}">\${dict.btn_token}</button>
-                            <button class="btn btn-mini" data-action="download-conf" data-key="\${safeKey}">\${dict.btn_key}</button>
-                            <button class="btn btn-mini" data-action="remove-peer" data-key="\${safeKey}">&times;</button>
+                            <button type="button" class="btn btn-mini" data-action="show-qr" data-key="\${safeKey}">\${dict.btn_token}</button>
+                            <button type="button" class="btn btn-mini" data-action="download-conf" data-key="\${safeKey}">\${dict.btn_key}</button>
+                            <button type="button" class="btn btn-mini" data-action="remove-peer" data-key="\${safeKey}" aria-label="\${dict.btn_delete}">&times;</button>
                         </div>
                     </td>
                 </tr>
@@ -3952,8 +4526,8 @@ async function openNodeManager() {
 
         hubContainer.innerHTML = \`
             <div class="hub-toolbar">
-                <button class="btn btn-outline btn-toolbar" data-action="back-to-hub">\${dict.node_back_hub}</button>
-                <button class="btn btn-toolbar" data-action="add-peer">\${dict.node_new_client}</button>
+                <button type="button" class="btn btn-outline btn-toolbar" data-action="back-to-hub">\${dict.node_back_hub}</button>
+                <button type="button" class="btn btn-toolbar" data-action="add-peer">\${dict.node_new_client}</button>
             </div>
             <div class="hub-meta-box">
                 \${dict.node_meta}
@@ -4021,7 +4595,7 @@ async function confirmAddPeerAction() {
             openNodeManager();
         }
     } catch(e) {
-        showToast("Error", "");
+        showToast("Error", e?.message || (I18N[activeLang] || I18N.en).toast_err_conn);
     }
 }
 
@@ -4046,7 +4620,7 @@ async function showQr(pubKey, clientName) {
         img.src = blobUrl;
         modal.classList.add("active");
     } catch(err) {
-        showToast("Error", "");
+        showToast("Error", err?.message || (I18N[activeLang] || I18N.en).toast_err_conn);
     }
 }
 
@@ -4076,7 +4650,7 @@ async function downloadNodeKey(publicKey) {
         a.click();
         setTimeout(() => URL.revokeObjectURL(dlUrl), 1000);
     } catch(e) {
-        showToast("Error", "");
+        showToast("Error", e?.message || (I18N[activeLang] || I18N.en).toast_err_conn);
     }
 }
 
@@ -4104,7 +4678,7 @@ async function confirmDeletePeerAction() {
         if (!res.ok) throw new Error("HTTP " + res.status);
         openNodeManager();
     } catch(e) {
-        showToast("Error", "");
+        showToast("Error", e?.message || (I18N[activeLang] || I18N.en).toast_err_conn);
     } finally {
         pendingDeleteKey = null;
     }
@@ -4164,7 +4738,8 @@ document.addEventListener("click", (e) => {
     if (act === "show-qr") { const r = el.closest("tr"); const cName = r ? r.querySelector("strong")?.innerText : ""; showQr(el.dataset.key, cName); }
     if (act === "download-conf") downloadNodeKey(el.dataset.key);
     if (act === "remove-peer") removeNodePeer(el.dataset.key);
-    if (act === "close-hub") { closeAuthModal(); location.reload(); }
+    if (act === "close-hub") closeAuthModal();
+    if (act === "logout-hub") logoutAdminHub();
     if (act === "close-qr-modal") closeQrModal();
     if (act === "cancel-add-peer") { document.getElementById("addPeerDialog")?.classList.remove("active"); }
     if (act === "confirm-add-peer") confirmAddPeerAction();
@@ -4222,7 +4797,7 @@ cat << EOF > /var/www/html/index.html.tmp
             <div class="modal-header">
                 <div>
                     <h2 id="modalTitle" data-i18n="modal_auth_title">Authorization</h2>
-                    <p data-i18n="modal_auth_desc">Enter node credentials to access console</p>
+                    <p id="modalDesc" data-i18n="modal_auth_desc">Enter node credentials to access console</p>
                 </div>
                 <button id="authModalClose" class="modal-close" type="button" aria-label="Close">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="20" height="20"><path d="M18 6L6 18M6 6l12 12"/></svg>
@@ -4246,7 +4821,7 @@ cat << EOF > /var/www/html/index.html.tmp
         </div>
     </div>
 
-    <div id="toastHud" class="toast-hud">
+    <div id="toastHud" class="toast-hud" role="status" aria-live="polite">
         <div class="toast-icon">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" width="20" height="20"><polyline points="20 6 9 17 4 12"/></svg>
         </div>
@@ -4277,11 +4852,11 @@ cat << EOF > /var/www/html/index.html.tmp
         </div>
     </div>
 
-    <div id="addPeerDialog" class="modal-overlay dialog-overlay">
+    <div id="addPeerDialog" class="modal-overlay dialog-overlay" role="dialog" aria-modal="true" aria-labelledby="addPeerTitle">
         <div class="modal-card dialog-card">
             <div class="modal-header">
                 <div>
-                    <h2 data-i18n="add_peer_title">Register Storage Node</h2>
+                    <h2 id="addPeerTitle" data-i18n="add_peer_title">Register Storage Node</h2>
                     <p data-i18n="add_peer_desc">Attach node to block storage pool</p>
                 </div>
                 <button type="button" class="modal-close" data-action="cancel-add-peer" aria-label="Close">
@@ -4299,11 +4874,11 @@ cat << EOF > /var/www/html/index.html.tmp
         </div>
     </div>
 
-    <div id="confirmDeleteDialog" class="modal-overlay dialog-overlay">
+    <div id="confirmDeleteDialog" class="modal-overlay dialog-overlay" role="dialog" aria-modal="true" aria-labelledby="delPeerTitle">
         <div class="modal-card dialog-card">
             <div class="modal-header">
                 <div>
-                    <h2 data-i18n="del_peer_title">Detach Confirmation</h2>
+                    <h2 id="delPeerTitle" data-i18n="del_peer_title">Detach Confirmation</h2>
                     <p data-i18n="del_peer_desc">Revoke key and detach node from data fabric?</p>
                 </div>
                 <button type="button" class="modal-close" data-action="cancel-delete-peer" aria-label="Close">
@@ -4367,8 +4942,9 @@ XHTTP_NGINX_LOC_BLOCK=""
 if [ "${ENABLE_XHTTP:-0}" -eq 1 ]; then
     XHTTP_STREAM_PORT="${XHTTP_STREAM_PORT//[!0-9]/}"
     if [ -z "${XHTTP_STREAM_PORT:-}" ]; then XHTTP_STREAM_PORT="50443"; fi
-    XHTTP_UPSTREAM_LINE="upstream xray_xhttp_stream { server 127.0.0.1:${XHTTP_STREAM_PORT}; }"
-    XHTTP_BADBOT_MAP_LINE="~^.*:[01]:${XHTTP_STREAM_PATH} 0;"
+    XHTTP_UPSTREAM_LINE="upstream xray_xhttp_stream { server 127.0.0.1:${XHTTP_STREAM_PORT}; keepalive 32; }"
+    _ESC_XHTTP_PATH="${XHTTP_STREAM_PATH//./\\.}"
+    XHTTP_BADBOT_MAP_LINE="~^[01]:[01]:${_ESC_XHTTP_PATH} 0;"
     XHTTP_NGINX_LOC_BLOCK="    location ^~ ${XHTTP_STREAM_PATH} {
         if (\$request_method != POST) { return 404; }
         gzip off;
@@ -4512,16 +5088,16 @@ http {
     }
 
     map "\$badbot_raw:\$is_scan_attempt:\$request_uri" \$badbot {
-        ~^.*:0:/robots\.txt(\?|\$) 0;
-        ~^.*:0:/\.well-known/ 0;
-        ~^.*:0:/favicon\.(ico|svg)\$ 0;
-        ~^.*:0:/assets/ 0;
-        ~^.*:0:/dns-query 0;
-        ~^.*:0:/api/v1/myprivatecloud/ 0;
-        ~^.*:[01]:${PANEL_PATH} 0;
-        ~^.*:[01]:${SUB_PATH} 0;
-        ~^.*:[01]:${SUB_JSON_PATH} 0;
-        ~^.*:[01]:${SUB_CLASH_PATH} 0;
+        ~^[01]:0:/robots\.txt(\?|\$) 0;
+        ~^[01]:0:/\.well-known/ 0;
+        ~^[01]:0:/favicon\.(ico|svg)\$ 0;
+        ~^[01]:0:/assets/ 0;
+        ~^[01]:0:/dns-query 0;
+        ~^[01]:0:/api/v1/myprivatecloud/ 0;
+        ~^[01]:[01]:${PANEL_PATH//./\\.} 0;
+        ~^[01]:[01]:${SUB_PATH//./\\.} 0;
+        ~^[01]:[01]:${SUB_JSON_PATH//./\\.} 0;
+        ~^[01]:[01]:${SUB_CLASH_PATH//./\\.} 0;
         $XHTTP_BADBOT_MAP_LINE
         ~^(?:1:[01]|0:1): 1;
         default 0;
@@ -4555,6 +5131,11 @@ stream {
 EOF
 mv -f /etc/nginx/nginx.conf.tmp /etc/nginx/nginx.conf
 chmod 0644 /etc/nginx/nginx.conf 2>/dev/null || true
+
+NGINX_PQ_CURVES_LINE=""
+if openssl list -tls-groups 2>/dev/null | grep -qi 'X25519MLKEM768'; then
+    NGINX_PQ_CURVES_LINE="    ssl_ecdh_curve X25519MLKEM768:X25519:prime256v1;"
+fi
 
 HAS_IPV6_STACK=0
 if [ "${DISABLE_IPV6:-0}" -eq 0 ] && [ -f /proc/net/if_inet6 ] && grep -q '00000000000000000000000000000001' /proc/net/if_inet6 2>/dev/null; then
@@ -4823,6 +5404,7 @@ server {
     ssl_certificate ${SSL_BASE_DIR}/$s_dom/fullchain.pem;
     ssl_certificate_key ${SSL_BASE_DIR}/$s_dom/privkey.pem;
     ssl_protocols TLSv1.2 TLSv1.3;
+${NGINX_PQ_CURVES_LINE}
     ssl_session_cache shared:SSL_FALLBACK:1m;
     ssl_session_timeout 4h;
 
@@ -4913,6 +5495,7 @@ server {
     ssl_certificate ${SSL_BASE_DIR}/$PRIMARY_DOMAIN/fullchain.pem;
     ssl_certificate_key ${SSL_BASE_DIR}/$PRIMARY_DOMAIN/privkey.pem;
     ssl_protocols TLSv1.2 TLSv1.3;
+${NGINX_PQ_CURVES_LINE}
     ssl_session_cache shared:SSL:2m;
     ssl_session_timeout 4h;
 
@@ -5097,7 +5680,8 @@ upstream adguard_backend { server 127.0.0.1:3000; keepalive 32; }
 
 map \$http_cookie \$http_cookie_no_agh {
     "~^(.*);[ \t]*agh_session=[^;]*\$" "\$1";
-    "~^(.*)agh_session=[^;]*;?[ \t]*(.*)\$" "\$1\$2";
+    "~^agh_session=[^;]*;?[ \t]*(.*)\$" "\$1";
+    "~^(.*;[ \t]*)agh_session=[^;]*;[ \t]*(.*)\$" "\$1\$2";
     default \$http_cookie;
 }
 
@@ -5122,7 +5706,9 @@ server {
     ssl_certificate ${SSL_BASE_DIR}/$AGH_DOMAIN/fullchain.pem;
     ssl_certificate_key ${SSL_BASE_DIR}/$AGH_DOMAIN/privkey.pem;
     ssl_protocols TLSv1.2 TLSv1.3;
+${NGINX_PQ_CURVES_LINE}
     ssl_session_cache shared:SSL_AGH:1m;
+    recursive_error_pages on;
     ssl_session_timeout 4h;
 
     add_header X-Frame-Options "SAMEORIGIN" always;
@@ -5168,15 +5754,27 @@ server {
         internal;
     }
 
+    location @sso_bounce {
+        if (\$sso_redir = "1") {
+            add_header Set-Cookie \$saved_sso_cookie always;
+            add_header Set-Cookie \$agh_cookie always;
+            add_header Cache-Control "no-store, private" always;
+            return 302 https://\$http_host/;
+        }
+        return 404;
+    }
+
     location / {
         auth_request /internal_sso_verify;
         auth_request_set \$saved_sso_cookie \$upstream_http_set_cookie;
         auth_request_set \$agh_cookie \$upstream_http_x_agh_cookie;
         auth_request_set \$agh_sess \$upstream_http_x_agh_session;
         auth_request_set \$agh_auth \$upstream_http_x_agh_auth;
+        auth_request_set \$sso_redir \$upstream_http_x_sso_redir;
         add_header Set-Cookie \$saved_sso_cookie always;
         add_header Set-Cookie \$agh_cookie always;
-        error_page 401 403 =404 /404.html;
+        error_page 401 = @sso_bounce;
+        error_page 403 =404 /404.html;
         error_page 500 502 503 504 /404.html;
 
         proxy_hide_header Content-Security-Policy;
@@ -5210,6 +5808,11 @@ cat << 'EOF_NGINX_LIM' > /etc/systemd/system/nginx.service.d/10-limits.conf.tmp
 [Service]
 LimitNOFILE=1048576
 LimitNPROC=512
+NoNewPrivileges=true
+ProtectHome=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
 EOF_NGINX_LIM
 mv -f /etc/systemd/system/nginx.service.d/10-limits.conf.tmp /etc/systemd/system/nginx.service.d/10-limits.conf
 chmod 0644 /etc/systemd/system/nginx.service.d/10-limits.conf 2>/dev/null || true
@@ -5253,8 +5856,12 @@ if [ ! -x "/usr/local/x-ui/x-ui" ]; then
             exit 1
         fi
     done
+    if ! head -n 5 "$UI_SCRIPT" | grep -qE '^#!/' || ! bash -n "$UI_SCRIPT" 2>/dev/null; then
+        rm -f "$UI_SCRIPT"
+        die "Загруженный скрипт установки 3X-UI не прошёл проверку целостности."
+    fi
     rc_ui=0
-    bash "$UI_SCRIPT" >/tmp/3xui_install.log 2>&1 <<< $'n\n' || rc_ui=$?
+    timeout 300 bash "$UI_SCRIPT" >/tmp/3xui_install.log 2>&1 <<< $'n\n' || rc_ui=$?
     rm -f "$UI_SCRIPT"
     if [ "$rc_ui" -ne 0 ] && [ ! -x "/usr/local/x-ui/x-ui" ]; then
         tail -n 25 /tmp/3xui_install.log >&2 || true
@@ -5290,7 +5897,7 @@ elif [ "$INSTALL_MODE" = "2" ]; then
         if download_asset "$XUI_TAR" "${XUI_REL_URLS[@]}"; then
             rm -rf /tmp/xui_upd_unpack
             mkdir -p /tmp/xui_upd_unpack
-            if tar -zxf "$XUI_TAR" -C /tmp/xui_upd_unpack >/dev/null 2>&1 && [ -f /tmp/xui_upd_unpack/x-ui/x-ui ]; then
+            if tar -tzf "$XUI_TAR" >/dev/null 2>&1 && tar -zxf "$XUI_TAR" -C /tmp/xui_upd_unpack >/dev/null 2>&1 && [ -f /tmp/xui_upd_unpack/x-ui/x-ui ]; then
                 systemctl stop x-ui 2>/dev/null || true
                 cp -a /usr/local/x-ui/x-ui /usr/local/x-ui/x-ui.pre_upd.bak 2>/dev/null || true
                 cp -f /tmp/xui_upd_unpack/x-ui/x-ui /usr/local/x-ui/x-ui.tmp
@@ -5381,6 +5988,25 @@ if [ "$KEEP_CURRENT_XRAY" -eq 0 ]; then
         fi
     done
 
+    XRAY_DGST="/tmp/xray-${TARGET_XRAY_VERSION}.zip.dgst"
+    rm -f "$XRAY_DGST"
+    XRAY_DGST_URLS=()
+    for _xu in "${XRAY_URLS[@]}"; do
+        XRAY_DGST_URLS+=("${_xu}.dgst")
+    done
+    if download_asset "$XRAY_DGST" "${XRAY_DGST_URLS[@]}"; then
+        EXP_XRAY_SHA=$(awk -F'[=[:space:]]+' '/SHA2-256|SHA256/{for(i=1;i<=NF;i++) if($i ~ /^[0-9a-fA-F]{64}$/){print tolower($i); exit}}' "$XRAY_DGST" 2>/dev/null || true)
+        ACT_XRAY_SHA=$(sha256sum "$XRAY_ZIP" | awk '{print tolower($1)}')
+        if [ -n "$EXP_XRAY_SHA" ] && [ "$EXP_XRAY_SHA" != "$ACT_XRAY_SHA" ]; then
+            rm -f "$XRAY_ZIP" "$XRAY_DGST"
+            die "КРИТИЧЕСКАЯ ОШИБКА SUPPLY CHAIN: SHA-256 Xray-core ($ACT_XRAY_SHA) != .dgst ($EXP_XRAY_SHA)!"
+        fi
+        [ -n "$EXP_XRAY_SHA" ] && ok "Контрольная сумма SHA-256 Xray-core верифицирована ($ACT_XRAY_SHA)."
+    else
+        warn "Манифест .dgst для Xray-core недоступен; проверка SHA-256 пропущена."
+    fi
+    rm -f "$XRAY_DGST"
+
     XRAY_EXTRACT_DIR="/tmp/xray_unpack"
     rm -rf "$XRAY_EXTRACT_DIR"
     python3 - << 'EOF_ZIP'
@@ -5389,6 +6015,9 @@ zip_path = os.environ.get("XRAY_ZIP", "/tmp/xray-v26.7.28.zip")
 extract_dir = "/tmp/xray_unpack"
 os.makedirs(extract_dir, exist_ok=True)
 with zipfile.ZipFile(zip_path, 'r') as zip_ref:
+    bad_member = zip_ref.testzip()
+    if bad_member is not None:
+        raise RuntimeError(f"Повреждённый элемент ZIP: {bad_member}")
     zip_ref.extractall(extract_dir)
 EOF_ZIP
     rm -f "$XRAY_ZIP"
@@ -5436,7 +6065,26 @@ if [ -f "$DB_PATH" ]; then
                     "https://ghfast.top/https://github.com/runetfreedom/russia-v2ray-rules-dat/releases/latest/download/${src_name}"
                 )
             fi
-            download_asset "/usr/local/x-ui/bin/${geo_fn}.tmp" "${RU_GEO_URLS[@]}" && mv -f "/usr/local/x-ui/bin/${geo_fn}.tmp" "/usr/local/x-ui/bin/${geo_fn}" || rm -f "/usr/local/x-ui/bin/${geo_fn}.tmp"
+            if download_asset "/usr/local/x-ui/bin/${geo_fn}.tmp" "${RU_GEO_URLS[@]}"; then
+                RU_GEO_SHA_URLS=()
+                for _gu in "${RU_GEO_URLS[@]}"; do
+                    RU_GEO_SHA_URLS+=("${_gu}.sha256sum")
+                done
+                _geo_sha_f="/tmp/${geo_fn}.sha256sum"
+                rm -f "$_geo_sha_f"
+                if download_asset "$_geo_sha_f" "${RU_GEO_SHA_URLS[@]}"; then
+                    _exp_gs=$(awk '{print tolower($1); exit}' "$_geo_sha_f" 2>/dev/null || true)
+                    _act_gs=$(sha256sum "/usr/local/x-ui/bin/${geo_fn}.tmp" | awk '{print tolower($1)}')
+                    if [ -n "$_exp_gs" ] && [[ "$_exp_gs" =~ ^[0-9a-f]{64}$ ]] && [ "$_exp_gs" != "$_act_gs" ]; then
+                        rm -f "/usr/local/x-ui/bin/${geo_fn}.tmp" "$_geo_sha_f"
+                        die "ОШИБКА SUPPLY CHAIN: SHA-256 ${geo_fn} ($_act_gs) != $_exp_gs!"
+                    fi
+                fi
+                rm -f "$_geo_sha_f"
+                mv -f "/usr/local/x-ui/bin/${geo_fn}.tmp" "/usr/local/x-ui/bin/${geo_fn}"
+            else
+                rm -f "/usr/local/x-ui/bin/${geo_fn}.tmp"
+            fi
         fi
     done
 fi
@@ -5461,7 +6109,11 @@ if [ "$INSTALL_MODE" = "2" ] && [ -f "$DB_PATH" ]; then
         echo -e "    1) ${GREEN}Сохранить текущий flow каждого клиента (рекомендуется при клиентах с др. узлов)${NC}"
         echo -e "    2) ${CYAN}Принудительно установить xtls-rprx-vision всем клиентам xHTTP (эталон с ML-KEM-768)${NC}"
         echo -e "    3) ${YELLOW}Очистить flow=\"\" всем клиентам xHTTP (фикс совместимости, если Vision ломает клиентов)${NC}"
-        prompt_choice "  Выберите политику flow для xHTTP" "1" XHTTP_FLOW_CHOICE "1" "2" "3"
+        DEF_XHTTP_FLOW_CHOICE="1"
+        if [ "${MIGRATE_FORCE_MLKEM:-1}" -eq 1 ]; then
+            DEF_XHTTP_FLOW_CHOICE="2"
+        fi
+        prompt_choice "  Выберите политику flow для xHTTP" "$DEF_XHTTP_FLOW_CHOICE" XHTTP_FLOW_CHOICE "1" "2" "3"
         case "$XHTTP_FLOW_CHOICE" in
             2) MIGRATE_XHTTP_FLOW_POLICY="vision" ;;
             3) MIGRATE_XHTTP_FLOW_POLICY="clear" ;;
@@ -5482,8 +6134,33 @@ VLESS_ENCRYPTION=""
 if [ "${ENABLE_XHTTP:-0}" -eq 1 ]; then
     log "Генерация постквантового ключа VLESS Encryption (ML-KEM-768)..."
     if vl_out=$("$XRAY_BIN" vlessenc 2>&1); then
-        VLESS_DECRYPTION=$(printf '%s\n' "$vl_out" | grep -oE '"decryption"[[:space:]]*:[[:space:]]*"mlkem768[^"]*"' | head -n1 | awk -F'"' '{print $4}' || true)
-        VLESS_ENCRYPTION=$(printf '%s\n' "$vl_out" | grep -oE '"encryption"[[:space:]]*:[[:space:]]*"mlkem768[^"]*"' | head -n1 | awk -F'"' '{print $4}' || true)
+        VL_PAIR=$(VL_OUT="$vl_out" python3 - << 'EOF_VLESSENC'
+import os, re
+txt = os.environ.get("VL_OUT", "")
+blocks = re.split(r"(?=Authentication:\s*)", txt)
+ml_blocks = [b for b in blocks if re.search(r"Authentication:\s*ML-KEM-768", b, re.I)]
+chosen = ""
+for b in ml_blocks:
+    if ".native." in b:
+        chosen = b
+        break
+if not chosen and ml_blocks:
+    chosen = ml_blocks[0]
+if chosen:
+    dec_m = re.search(r'"decryption"\s*:\s*"(mlkem768[^"]+)"', chosen)
+    enc_m = re.search(r'"encryption"\s*:\s*"(mlkem768[^"]+)"', chosen)
+    print(f"{dec_m.group(1) if dec_m else ''}|{enc_m.group(1) if enc_m else ''}")
+else:
+    pairs = re.findall(r'"decryption"\s*:\s*"(mlkem768[^"]+)"[\s\S]{0,200}?"encryption"\s*:\s*"(mlkem768[^"]+)"', txt)
+    if pairs:
+        best = max(pairs, key=lambda p: len(p[1]))
+        print(f"{best[0]}|{best[1]}")
+    else:
+        print("|")
+EOF_VLESSENC
+        )
+        VLESS_DECRYPTION="${VL_PAIR%%|*}"
+        VLESS_ENCRYPTION="${VL_PAIR#*|}"
     else
         vl_out="vlessenc exit code $?"
     fi
@@ -5683,7 +6360,7 @@ if enable_awg_v3:
 if enable_native_awg:
     awg_subnets.append("10.9.0.0/24")
 if awg_subnets:
-    routing_rules.append({"ip": awg_subnets, "outboundTag": "direct", "type": "field"})
+    routing_rules.append({"source": awg_subnets, "outboundTag": "direct", "type": "field"})
 routing_rules.append({"ip": ["geoip:private"], "outboundTag": "blocked", "type": "field"})
 routing_rules.append({"outboundTag": "blocked", "protocol": ["bittorrent"], "type": "field"})
 
@@ -5750,6 +6427,30 @@ if existing_tpl_row and existing_tpl_row[0] and install_mode == "2":
                     ob_set["domainStrategy"] = "UseIPv4"
                 ob.setdefault("streamSettings", {}).setdefault("sockopt", {})["domainStrategy"] = "ForceIPv4"
         rules = routing.setdefault("rules", [])
+        awg_cidr_set = {"10.8.1.0/24", "10.9.0.0/24"}
+        cleaned_rules = []
+        has_awg_src_rule = False
+        for r_item in rules:
+            if isinstance(r_item, dict) and r_item.get("outboundTag") == "direct" and not r_item.get("port"):
+                r_ips = r_item.get("ip")
+                if isinstance(r_ips, list) and r_ips and all(str(x) in awg_cidr_set for x in r_ips):
+                    r_item.pop("ip", None)
+                    if awg_subnets:
+                        r_item["source"] = awg_subnets
+                        has_awg_src_rule = True
+                    else:
+                        continue
+                r_srcs = r_item.get("source")
+                if isinstance(r_srcs, list) and r_srcs and all(str(x) in awg_cidr_set for x in r_srcs):
+                    if awg_subnets:
+                        r_item["source"] = awg_subnets
+                        has_awg_src_rule = True
+                    else:
+                        continue
+            cleaned_rules.append(r_item)
+        if awg_subnets and not has_awg_src_rule:
+            cleaned_rules.insert(1 if cleaned_rules else 0, {"source": awg_subnets, "outboundTag": "direct", "type": "field"})
+        rules = cleaned_rules
         if enable_agh:
             current_tpl["dns"] = dns_config
             rules = [r for r in rules if not (isinstance(r, dict) and r.get("ruleTag") == "xui-dns-allow")]
@@ -5883,6 +6584,22 @@ def register_or_get_inbound(ctx, port, proto, tag, remark, s_obj_def, st_obj_def
                 rs["target"] = "127.0.0.1:9443"
                 rs["xver"] = 1
                 st_mutated = True
+            cur_snames = [str(x).strip().lower() for x in rs.get("serverNames", []) if str(x).strip()]
+            def_snames = [str(x).strip().lower() for x in st_obj_def.get("realitySettings", {}).get("serverNames", []) if str(x).strip()]
+            for _sn in def_snames:
+                if _sn not in cur_snames:
+                    cur_snames.append(_sn)
+            if cur_snames and cur_snames != rs.get("serverNames", []):
+                rs["serverNames"] = cur_snames
+                st_mutated = True
+            if isinstance(rs_set, dict) and cur_snames and (not rs_set.get("serverName") or str(rs_set.get("serverName")).lower() not in cur_snames):
+                rs_set["serverName"] = cur_snames[0]
+                st_mutated = True
+            if "externalProxy" in cur_st and isinstance(cur_st["externalProxy"], list):
+                for _ep in cur_st["externalProxy"]:
+                    if isinstance(_ep, dict) and _ep.get("dest") != domain:
+                        _ep["dest"] = domain
+                        st_mutated = True
             if "tcpSettings" in cur_st:
                 if not cur_st["tcpSettings"].get("acceptProxyProtocol"):
                     cur_st["tcpSettings"]["acceptProxyProtocol"] = True
@@ -5987,10 +6704,10 @@ def register_or_get_inbound(ctx, port, proto, tag, remark, s_obj_def, st_obj_def
                 m_sql = ", ".join(f"{k} = ?" for k in m_keys)
                 cur.execute(f"UPDATE inbounds SET {m_sql} WHERE id = ?", [meta_upd[k] for k in m_keys] + [inbound_id])
         if s_mutated or st_mutated or port_mutated:
-            cur.execute("UPDATE inbounds SET port = ?, settings = ?, stream_settings = ?, sniffing = ? WHERE id = ?",
+            cur.execute("UPDATE inbounds SET enable = 1, port = ?, settings = ?, stream_settings = ?, sniffing = ? WHERE id = ?",
                         (int(port), json.dumps(cur_s, ensure_ascii=False), json.dumps(cur_st, ensure_ascii=False), sniff, inbound_id))
         else:
-            cur.execute("UPDATE inbounds SET sniffing = ? WHERE id = ?", (sniff, inbound_id))
+            cur.execute("UPDATE inbounds SET enable = 1, sniffing = ? WHERE id = ?", (sniff, inbound_id))
         active_inbound_ids.append(inbound_id)
         return inbound_id
     elif row:
@@ -6085,9 +6802,8 @@ state = {
     "now_ms": now_ms, "client_reality_dict": client_reality_dict,
     "client_xhttp_dict": client_xhttp_dict
 }
-with open("/tmp/xui_stage2_state.json", "w", encoding="utf-8") as f:
+with os.fdopen(os.open("/tmp/xui_stage2_state.json", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
     json.dump(state, f)
-os.chmod("/tmp/xui_stage2_state.json", 0o600)
 EOF_PY_STAGE2A
 
 python3 - << 'EOF_PY_STAGE2B'
@@ -6388,6 +7104,17 @@ if "clients" in tables:
                                 (ib5_id, awg3_client_meta["email"]))
 
     elif install_mode == "2":
+        if "inbounds" in tables:
+            if os.environ.get("ENABLE_HY2") != "1":
+                cur.execute("UPDATE inbounds SET enable = 0 WHERE protocol = 'hysteria'")
+            if os.environ.get("ENABLE_AWG_V3") != "1":
+                cur.execute("UPDATE inbounds SET enable = 0 WHERE protocol = 'amneziawg'")
+            if os.environ.get("ENABLE_XHTTP") != "1":
+                cur.execute("UPDATE inbounds SET enable = 0 WHERE protocol = 'vless' AND stream_settings LIKE '%xhttp%'")
+            if os.environ.get("ENABLE_STEAL") != "1":
+                cur.execute("UPDATE inbounds SET enable = 0 WHERE protocol = 'vless' AND stream_settings LIKE '%reality%' AND (tag LIKE '%in-steal%' OR stream_settings LIKE '%127.0.0.1:9443%')")
+            if os.environ.get("ENABLE_CLASSIC") != "1":
+                cur.execute("UPDATE inbounds SET enable = 0 WHERE protocol = 'vless' AND stream_settings LIKE '%reality%' AND tag LIKE '%in-classic%'")
         if "client_traffics" in tables and "inbounds" in tables:
             cur.execute("DELETE FROM client_traffics WHERE inbound_id NOT IN (SELECT id FROM inbounds)")
 
@@ -6863,7 +7590,7 @@ elif install_mode == "2":
         is_steal_ib = ("in-steal" in str(cur_ib_tag or "").lower() or str(st_info.get("realitySettings", {}).get("dest", "")).strip() == "127.0.0.1:9443")
         target_port = 443 if ib_proto == "vless" else cur_ib_port
         _h_ng_sel = " AND (node_guids IS NULL OR node_guids = '' OR node_guids = '[]')" if "node_guids" in active_cols else ""
-        cur.execute(f"SELECT id, sni, group_id, address FROM hosts WHERE inbound_id = ?{_h_ng_sel}", (cur_ib_id,))
+        cur.execute(f"SELECT id, sni, group_id, address, path FROM hosts WHERE inbound_id = ?{_h_ng_sel}", (cur_ib_id,))
         existing_h = cur.fetchall()
         def _upd_host(hid, vals_map):
             flt = {k: v for k, v in vals_map.items() if k in active_cols}
@@ -6887,12 +7614,14 @@ elif install_mode == "2":
             else:
                 add_host_entry(str(uuid.uuid4()), cur_ib_id, cur_ib_remark, domain, target_port, "same", sni="", alpn="[]", fp="", sort_order=4)
         elif is_xhttp_ib:
+            eff_xhttp_path = xhttp_path or str(st_info.get("xhttpSettings", {}).get("path", "")).strip()
             if existing_h:
                 for h_row in existing_h:
                     gid_keep = h_row[2] if (h_row[2] and str(h_row[2]).strip()) else str(uuid.uuid4())
-                    _upd_host(h_row[0], {"group_id": gid_keep, "address": domain, "port": 443, "security": "tls", "sni": domain, "path": xhttp_path, "alpn": json.dumps(["h2"]), "fingerprint": "firefox", "is_disabled": 0, "is_hidden": 0})
+                    row_path = eff_xhttp_path or str(h_row[4] or "").strip()
+                    _upd_host(h_row[0], {"group_id": gid_keep, "address": domain, "port": 443, "security": "tls", "sni": domain, "path": row_path, "alpn": json.dumps(["h2"]), "fingerprint": "firefox", "is_disabled": 0, "is_hidden": 0})
             else:
-                add_host_entry(str(uuid.uuid4()), cur_ib_id, cur_ib_remark, domain, 443, "tls", sni=domain, path=xhttp_path, alpn=json.dumps(["h2"]), fp="firefox", sort_order=2)
+                add_host_entry(str(uuid.uuid4()), cur_ib_id, cur_ib_remark, domain, 443, "tls", sni=domain, path=eff_xhttp_path, alpn=json.dumps(["h2"]), fp="firefox", sort_order=2)
         else:
             if existing_h:
                 for h_row in existing_h:
@@ -6959,7 +7688,9 @@ ProtectHome=true
 ProtectKernelModules=true
 ProtectKernelTunables=true
 ProtectControlGroups=true
-ReadWritePaths=-/etc/x-ui -/usr/local/x-ui -/run -/tmp
+PrivateTmp=true
+RuntimeDirectory=x-ui
+ReadWritePaths=-/etc/x-ui -/usr/local/x-ui -/run/x-ui
 LimitNOFILE=1048576
 LimitNPROC=512
 EOF
@@ -6967,6 +7698,7 @@ mv -f /etc/systemd/system/x-ui.service.d/10-memory-limit.conf.tmp /etc/systemd/s
 chmod 0644 /etc/systemd/system/x-ui.service.d/10-memory-limit.conf 2>/dev/null || true
 systemctl daemon-reload
 
+XUI_RESTART_TS=$(date +%s)
 systemctl restart x-ui || true
 
 XUI_PANEL_READY=0
@@ -6998,20 +7730,55 @@ if [ "${ENABLE_AWG_V3:-0}" -eq 1 ] && validate_port "${AWG_V3_PORT:-}"; then
     if [ "$AWG3_SOCK_READY" -eq 1 ]; then
         ok "Встроенный стек AmneziaWG v3.2 слушает :${AWG_V3_PORT}/udp."
     else
-        warn "Сокет :${AWG_V3_PORT}/udp не поднялся за 20с (проверьте пиров in-awg-v3). Правило UFW будет снято во избежание ICMP_UNREACH."
+        warn "Сокет :${AWG_V3_PORT}/udp не поднялся за 20с (проверьте пиров in-awg-v3). Инбаунд отключается в 3X-UI и правило UFW снимается."
         ENABLE_AWG_V3=0
+        DB_PATH="$DB_PATH" python3 - << 'EOF_AWG3_RB'
+import json, os, sqlite3
+db_p = os.environ["DB_PATH"]
+if os.path.exists(db_p):
+    cn = sqlite3.connect(db_p, timeout=30.0)
+    cur = cn.cursor()
+    cur.execute("UPDATE inbounds SET enable = 0 WHERE protocol = 'amneziawg'")
+    row_tp = cur.execute("SELECT value FROM settings WHERE key='trustedProxyCIDRs'").fetchone()
+    if row_tp and row_tp[0]:
+        vals = [x.strip() for x in str(row_tp[0]).split(",") if x.strip() and x.strip() != "10.8.1.0/24"]
+        cur.execute("UPDATE settings SET value = ? WHERE key='trustedProxyCIDRs'", (",".join(vals),))
+    row_tpl = cur.execute("SELECT value FROM settings WHERE key='xrayTemplateConfig'").fetchone()
+    if row_tpl and row_tpl[0]:
+        tpl = json.loads(row_tpl[0])
+        rules = tpl.get("routing", {}).get("rules", [])
+        new_r = []
+        for r in rules:
+            if isinstance(r, dict):
+                for k in ("ip", "source"):
+                    if isinstance(r.get(k), list) and "10.8.1.0/24" in r[k]:
+                        r[k] = [x for x in r[k] if x != "10.8.1.0/24"]
+                if (r.get("ip") == [] and "ip" in r) or (r.get("source") == [] and "source" in r):
+                    continue
+            new_r.append(r)
+        tpl.setdefault("routing", {})["rules"] = new_r
+        cur.execute("UPDATE settings SET value = ? WHERE key='xrayTemplateConfig'", (json.dumps(tpl, ensure_ascii=False),))
+    cn.commit()
+    cn.close()
+EOF_AWG3_RB
+        XUI_RESTART_TS=$(date +%s)
+        systemctl restart x-ui || true
+        sleep 2
     fi
 fi
 
 for _ in {1..10}; do
-    [ -s /usr/local/x-ui/bin/config.json ] && break
+    if [ -s /usr/local/x-ui/bin/config.json ]; then
+        _cfg_mt=$(stat -c %Y /usr/local/x-ui/bin/config.json 2>/dev/null || echo "0")
+        [ "$_cfg_mt" -ge "$XUI_RESTART_TS" ] && break
+    fi
     sleep 1
 done
 if [ -f /usr/local/x-ui/bin/config.json ]; then
-    if "$XRAY_BIN" -test -config /usr/local/x-ui/bin/config.json >/dev/null 2>&1; then
+    if XRAY_LOCATION_ASSET=/usr/local/x-ui/bin "$XRAY_BIN" -test -config /usr/local/x-ui/bin/config.json >/dev/null 2>&1; then
         ok "Конфигурация ядра Xray (/usr/local/x-ui/bin/config.json) прошла xray -test."
     else
-        "$XRAY_BIN" -test -config /usr/local/x-ui/bin/config.json >&2 || true
+        XRAY_LOCATION_ASSET=/usr/local/x-ui/bin "$XRAY_BIN" -test -config /usr/local/x-ui/bin/config.json >&2 || true
         die "Ошибка валидации сгенерированного Xray-конфига (xray -test)."
     fi
 fi
@@ -7046,6 +7813,87 @@ echo
 echo -e "${CYAN}=====================================================================${NC}"
 echo -e "${GREEN}  ФАЗА 4: Нативный сервер AmneziaWG (Ядро Linux Bare-Metal awg0)     ${NC}"
 echo -e "${CYAN}=====================================================================${NC}"
+
+rollback_native_awg_in_xui_and_agh() {
+    if [ "${ENABLE_AGH:-0}" -eq 1 ] && [ -f /opt/AdGuardHome/AdGuardHome.yaml ]; then
+        python3 - << 'EOF_AGH_DROP_NAWG'
+import os, re
+yp = "/opt/AdGuardHome/AdGuardHome.yaml"
+txt = open(yp, "r", encoding="utf-8").read()
+new_txt = re.sub(r"^[ \t]*-[ \t]*10\.9\.0\.1[ \t]*\n", "", txt, flags=re.M)
+if new_txt != txt:
+    with os.fdopen(os.open(yp + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
+        f.write(new_txt)
+    os.replace(yp + ".tmp", yp)
+EOF_AGH_DROP_NAWG
+        systemctl restart AdGuardHome 2>/dev/null || true
+    fi
+    if [ -f "${DB_PATH:-/etc/x-ui/x-ui.db}" ]; then
+        DB_PATH="${DB_PATH:-/etc/x-ui/x-ui.db}" python3 - << 'EOF_XUI_DROP_NAWG'
+import json, os, sqlite3
+db_p = os.environ["DB_PATH"]
+if os.path.exists(db_p):
+    cn = sqlite3.connect(db_p, timeout=30.0)
+    cur = cn.cursor()
+    changed = False
+    row_tp = cur.execute("SELECT value FROM settings WHERE key='trustedProxyCIDRs'").fetchone()
+    if row_tp and row_tp[0] and "10.9.0.0/24" in str(row_tp[0]):
+        vals = [x.strip() for x in str(row_tp[0]).split(",") if x.strip() and x.strip() != "10.9.0.0/24"]
+        cur.execute("UPDATE settings SET value = ? WHERE key='trustedProxyCIDRs'", (",".join(vals),))
+        changed = True
+    row_tpl = cur.execute("SELECT value FROM settings WHERE key='xrayTemplateConfig'").fetchone()
+    if row_tpl and row_tpl[0]:
+        tpl = json.loads(row_tpl[0])
+        rules = tpl.get("routing", {}).get("rules", [])
+        new_r = []
+        for r in rules:
+            if isinstance(r, dict):
+                for k in ("ip", "source"):
+                    if isinstance(r.get(k), list) and any(x in ("10.9.0.0/24", "10.9.0.1") for x in r[k]):
+                        r[k] = [x for x in r[k] if x not in ("10.9.0.0/24", "10.9.0.1")]
+                        changed = True
+                if (r.get("ip") == [] and "ip" in r) or (r.get("source") == [] and "source" in r):
+                    continue
+            new_r.append(r)
+        tpl.setdefault("routing", {})["rules"] = new_r
+        if changed:
+            cur.execute("UPDATE settings SET value = ? WHERE key='xrayTemplateConfig'", (json.dumps(tpl, ensure_ascii=False),))
+    if changed:
+        cn.commit()
+    cn.close()
+EOF_XUI_DROP_NAWG
+        systemctl restart x-ui 2>/dev/null || true
+    fi
+    local _awg_f
+    for _awg_f in /etc/amnezia/amneziawg/awg0.conf /etc/amnezia/amneziawg/clients.json /root/amneziawg-client.conf; do
+        if [ -f "$_awg_f" ]; then
+            mv -f "$_awg_f" "${_awg_f}.failed.bak" 2>/dev/null || rm -f "$_awg_f" 2>/dev/null || true
+            chmod 0600 "${_awg_f}.failed.bak" 2>/dev/null || true
+        fi
+    done
+    rm -f /etc/modules-load.d/amneziawg.conf 2>/dev/null || true
+}
+
+git_clone_with_mirror() {
+    local repo_url="$1"
+    local dest_dir="$2"
+    local urls=("$repo_url")
+    if [ "${GEO_PROFILE:-2}" = "1" ]; then
+        urls=(
+            "https://ghfast.top/${repo_url}"
+            "https://ghproxy.net/${repo_url}"
+            "$repo_url"
+        )
+    fi
+    local u
+    for u in "${urls[@]}"; do
+        rm -rf "$dest_dir"
+        if git clone --depth 1 "$u" "$dest_dir" 2>/dev/null; then
+            return 0
+        fi
+    done
+    return 1
+}
 
 if [ "${ENABLE_NATIVE_AWG:-0}" -eq 1 ]; then
     log "Установка DKMS-модуля и инструментов AmneziaWG..."
@@ -7084,20 +7932,27 @@ if [ "${ENABLE_NATIVE_AWG:-0}" -eq 1 ]; then
 
     modprobe amneziawg 2>/dev/null || true
     AWG_DKMS_CUR=$(dkms status -m amneziawg -k "$(uname -r)" 2>/dev/null || true)
-    if ! command -v awg >/dev/null 2>&1 || ! grep -qE '^amneziawg\b' /proc/modules 2>/dev/null || [[ "$AWG_DKMS_CUR" != *"installed"* ]]; then
-        log "Синхронизация заголовков активного ядра $(uname -r) и сборка DKMS AmneziaWG..."
+    KERNEL_REL=$(uname -r)
+    if ! command -v awg >/dev/null 2>&1 || ! command -v awg-quick >/dev/null 2>&1 || ! systemctl cat awg-quick@.service >/dev/null 2>&1 || { [ -x /usr/local/bin/awg-quick ] && [ ! -x /usr/bin/awg-quick ]; } || ! grep -qE '^amneziawg\b' /proc/modules 2>/dev/null || [[ "$AWG_DKMS_CUR" != *"installed"* ]]; then
+        log "Синхронизация заголовков активного ядра ${KERNEL_REL} и сборка DKMS AmneziaWG..."
         wait_for_apt_lock
         KERNEL_META_HEADERS="linux-headers-amd64"
         if [ "$OS_ID" = "ubuntu" ]; then
             KERNEL_META_HEADERS="linux-headers-generic"
+        elif [[ "$KERNEL_REL" == *"-cloud-amd64" ]]; then
+            KERNEL_META_HEADERS="linux-headers-cloud-amd64"
         fi
         if [ "$(uname -m)" = "aarch64" ] || [ "$(uname -m)" = "arm64" ]; then
-            KERNEL_META_HEADERS="linux-headers-arm64"
             if [ "$OS_ID" = "ubuntu" ]; then
                 KERNEL_META_HEADERS="linux-headers-generic"
+            elif [[ "$KERNEL_REL" == *"-cloud-arm64" ]]; then
+                KERNEL_META_HEADERS="linux-headers-cloud-arm64"
+            else
+                KERNEL_META_HEADERS="linux-headers-arm64"
             fi
         fi
-        apt-get install -y build-essential git dkms wireguard-tools libmnl-dev make gcc -q >/dev/null 2>&1 || true
+        apt-get install -y build-essential git dkms wireguard-tools libmnl-dev make gcc pkgconf -q >/dev/null 2>&1 || \
+            apt-get install -y build-essential git dkms wireguard-tools libmnl-dev make gcc pkg-config -q >/dev/null 2>&1 || true
         apt-get install -y "linux-headers-$(uname -r)" -q >/dev/null 2>&1 || true
         apt-get install -y "$KERNEL_META_HEADERS" -q >/dev/null 2>&1 || true
 
@@ -7113,8 +7968,12 @@ if [ "${ENABLE_NATIVE_AWG:-0}" -eq 1 ]; then
         if [[ "$AWG_DKMS_CUR" != *"installed"* ]]; then
             AWG_CLONE_DIR="/tmp/awg-kernel-src"
             AWG_BUILD_DIR="/usr/src/amneziawg-1.0.0"
-            rm -rf "$AWG_CLONE_DIR" "$AWG_BUILD_DIR"
-            git clone --depth 1 https://github.com/amnezia-vpn/amneziawg-linux-kernel-module.git "$AWG_CLONE_DIR" 2>/dev/null || true
+            rm -rf "$AWG_CLONE_DIR"
+            while IFS= read -r _old_awg_v; do
+                [ -n "$_old_awg_v" ] && dkms remove "amneziawg/${_old_awg_v}" --all 2>/dev/null || true
+            done < <(dkms status 2>/dev/null | awk -F'[/,:]' '/amneziawg/{gsub(/^[[:space:]]+|[[:space:]]+$/, "", $2); print $2}' | sort -u || true)
+            rm -rf /usr/src/amneziawg-* 2>/dev/null || true
+            git_clone_with_mirror "https://github.com/amnezia-vpn/amneziawg-linux-kernel-module.git" "$AWG_CLONE_DIR" || true
             if [ -d "$AWG_CLONE_DIR/src" ]; then
                 mkdir -p "$AWG_BUILD_DIR"
                 chmod 0755 "$AWG_BUILD_DIR"
@@ -7130,7 +7989,6 @@ MAKE[0]="'make' -C $kernel_source_dir M=$dkms_tree/$PACKAGE_NAME/$PACKAGE_VERSIO
 EOF_DKMS
                 mv -f "$AWG_BUILD_DIR/dkms.conf.tmp" "$AWG_BUILD_DIR/dkms.conf"
                 chmod 0644 "$AWG_BUILD_DIR/dkms.conf" 2>/dev/null || true
-                dkms remove amneziawg/1.0.0 --all 2>/dev/null || true
                 patch_amnezia_dkms_kernel_compat
                 dkms add -m amneziawg -v 1.0.0 2>/dev/null || true
                 if dkms build -m amneziawg -v 1.0.0 -k "$(uname -r)" >/dev/null 2>&1; then
@@ -7141,45 +7999,66 @@ EOF_DKMS
             fi
         fi
 
-        if [ "$AWG_BUILT_FROM_GIT" -eq 1 ] || ! command -v awg >/dev/null 2>&1; then
+        AWG_TOOLS_NEED_INSTALL=0
+        if ! command -v awg >/dev/null 2>&1 || ! command -v awg-quick >/dev/null 2>&1 || ! systemctl cat awg-quick@.service >/dev/null 2>&1; then
+            AWG_TOOLS_NEED_INSTALL=1
+        elif [ -x /usr/local/bin/awg-quick ] && [ ! -x /usr/bin/awg-quick ]; then
+            AWG_TOOLS_NEED_INSTALL=1
+        fi
+        if [ "$AWG_TOOLS_NEED_INSTALL" -eq 1 ]; then
             TOOLS_BUILD_DIR="/tmp/awg-tools-build"
             rm -rf "$TOOLS_BUILD_DIR"
-            git clone --depth 1 https://github.com/amnezia-vpn/amneziawg-tools.git "$TOOLS_BUILD_DIR" 2>/dev/null || true
+            git_clone_with_mirror "https://github.com/amnezia-vpn/amneziawg-tools.git" "$TOOLS_BUILD_DIR" || true
             if [ -d "$TOOLS_BUILD_DIR/src" ]; then
-                make -C "$TOOLS_BUILD_DIR/src" >/dev/null 2>&1 || true
-                make -C "$TOOLS_BUILD_DIR/src" install >/dev/null 2>&1 || true
+                if make -C "$TOOLS_BUILD_DIR/src" RUNSTATEDIR=/run >/tmp/awg_tools_build.log 2>&1 && \
+                   make -C "$TOOLS_BUILD_DIR/src" install \
+                       PREFIX=/usr \
+                       BINDIR=/usr/bin \
+                       MANDIR=/usr/share/man \
+                       RUNSTATEDIR=/run \
+                       SYSTEMDUNITDIR=/usr/lib/systemd/system \
+                       WITH_WGQUICK=yes \
+                       WITH_SYSTEMDUNITS=yes >>/tmp/awg_tools_build.log 2>&1; then
+                    if [ -x /usr/bin/awg ] && [ -x /usr/bin/awg-quick ]; then
+                        rm -f /usr/local/bin/awg /usr/local/bin/awg-quick
+                        hash -r 2>/dev/null || true
+                    fi
+                    systemctl daemon-reload 2>/dev/null || true
+                    ok "Инструменты amneziawg-tools и systemd-юнит awg-quick@.service установлены."
+                else
+                    warn "Ошибка сборки/установки amneziawg-tools:"
+                    tail -n 20 /tmp/awg_tools_build.log >&2 2>/dev/null || true
+                fi
+                rm -f /tmp/awg_tools_build.log
                 rm -rf "$TOOLS_BUILD_DIR"
             fi
         fi
     fi
-
     mkdir -p /etc/modules-load.d
     echo "amneziawg" > /etc/modules-load.d/amneziawg.conf
     chmod 0644 /etc/modules-load.d/amneziawg.conf 2>/dev/null || true
     modprobe amneziawg 2>/dev/null || true
+    systemctl daemon-reload 2>/dev/null || true
 
-    if ! command -v awg >/dev/null 2>&1 || ! grep -qE '^amneziawg\b' /proc/modules 2>/dev/null; then
-        warn "Модуль ядра amneziawg не загружен в /proc/modules или отсутствует утилита awg. Нативный AmneziaWG awg0 отключён."
+    if ! command -v awg >/dev/null 2>&1 || ! command -v awg-quick >/dev/null 2>&1 || ! systemctl cat awg-quick@.service >/dev/null 2>&1 || ! grep -qE '^amneziawg\b' /proc/modules 2>/dev/null; then
+        warn "Модуль ядра amneziawg не загружен в /proc/modules или отсутствуют awg/awg-quick/awg-quick@.service. Нативный AmneziaWG awg0 отключён."
         ENABLE_NATIVE_AWG=0
-        if [ "${ENABLE_AGH:-0}" -eq 1 ] && [ -f /opt/AdGuardHome/AdGuardHome.yaml ]; then
-            python3 - << 'EOF_AGH_DROP_NAWG1'
-import os, re
-yp = "/opt/AdGuardHome/AdGuardHome.yaml"
-txt = open(yp, "r", encoding="utf-8").read()
-new_txt = re.sub(r"^[ \t]*-[ \t]*10\.9\.0\.1[ \t]*\n", "", txt, flags=re.M)
-if new_txt != txt:
-    open(yp + ".tmp", "w", encoding="utf-8").write(new_txt)
-    os.chmod(yp + ".tmp", 0o600)
-    os.replace(yp + ".tmp", yp)
-EOF_AGH_DROP_NAWG1
-            systemctl restart AdGuardHome 2>/dev/null || true
-        fi
+        rollback_native_awg_in_xui_and_agh
     fi
 fi
 
 if [ "$ENABLE_NATIVE_AWG" -eq 1 ]; then
     mkdir -p /etc/amnezia/amneziawg
     chmod 700 /etc/amnezia /etc/amnezia/amneziawg
+
+    if [ "$INSTALL_MODE" = "1" ] && [ -f /etc/amnezia/amneziawg/awg0.conf ]; then
+        if prompt_yes_no "Обнаружена прежняя конфигурация awg0. Сбросить и сгенерировать новые ключи/пиров (Clean Install)?" "y"; then
+            _awg_bak="/etc/amnezia/amneziawg/awg0.conf.pre_clean.bak"
+            cp -a /etc/amnezia/amneziawg/awg0.conf "$_awg_bak" 2>/dev/null || true
+            chmod 0600 "$_awg_bak" 2>/dev/null || true
+            rm -f /etc/amnezia/amneziawg/awg0.conf /etc/amnezia/amneziawg/clients.json /root/amneziawg-client.conf
+        fi
+    fi
 
     if [ -f /etc/amnezia/amneziawg/awg0.conf ]; then
         ok "Обнаружена действующая конфигурация awg0 (/etc/amnezia/amneziawg/awg0.conf). Режим сохранения активен."
@@ -7246,9 +8125,11 @@ def _reconstruct():
             m_pub = re.match(r"PublicKey\s*=\s*(\S+)", st, re.I)
             if m_pub:
                 cur_pub = m_pub.group(1).strip()
-            m_ip = re.match(r"AllowedIPs\s*=\s*(\S+)", st, re.I)
+            m_ip = re.match(r"AllowedIPs\s*=\s*(.+)$", st, re.I)
             if m_ip:
-                cur_ip = m_ip.group(1).strip()
+                raw_ips = [x.strip() for x in m_ip.group(1).split(",") if x.strip()]
+                v4_ips = [x for x in raw_ips if "." in x]
+                cur_ip = v4_ips[0] if v4_ips else (raw_ips[0] if raw_ips else "")
     if in_peer:
         _flush_peer()
     tmp_p = clients_json_path + ".tmp"
@@ -7404,9 +8285,26 @@ EOF
 
     awg-quick down awg0 2>/dev/null || true
     systemctl stop awg-quick@awg0 2>/dev/null || true
+    systemctl daemon-reload 2>/dev/null || true
     systemctl enable awg-quick@awg0 >/dev/null 2>&1 || true
     if systemctl restart awg-quick@awg0 && awg show awg0 >/dev/null 2>&1; then
-        if [ "${ENABLE_AGH:-0}" -eq 1 ]; then
+        if [ "${ENABLE_AGH:-0}" -eq 1 ] && [ -f /opt/AdGuardHome/AdGuardHome.yaml ]; then
+            python3 - << 'EOF_AGH_ADD_NAWG'
+import os, re
+yp = "/opt/AdGuardHome/AdGuardHome.yaml"
+txt = open(yp, "r", encoding="utf-8").read()
+m_dns = re.search(r"(?ms)^dns:\n(.*?)(?=^\S|\Z)", txt)
+if m_dns and not re.search(r"^[ \t]*-[ \t]*10\.9\.0\.1\b", m_dns.group(1), re.M):
+    dns_body = m_dns.group(1)
+    new_dns_body, n_sub = re.subn(r"(^  bind_hosts:\n(?:    -[^\n]*\n)+)", r"\g<1>    - 10.9.0.1\n", dns_body, count=1, flags=re.M)
+    if n_sub == 0:
+        new_dns_body, n_sub = re.subn(r"^  bind_hosts:\s*\[\]\s*\n", "  bind_hosts:\n    - 127.0.0.1\n    - 10.9.0.1\n", dns_body, count=1, flags=re.M)
+    if n_sub > 0:
+        new_txt = txt[:m_dns.start(1)] + new_dns_body + txt[m_dns.end(1):]
+        with os.fdopen(os.open(yp + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
+            f.write(new_txt)
+        os.replace(yp + ".tmp", yp)
+EOF_AGH_ADD_NAWG
             systemctl restart AdGuardHome 2>/dev/null || true
             AGH_POST_OK=0
             for _ in {1..15}; do
@@ -7427,19 +8325,7 @@ EOF
         warn "Служба awg-quick@awg0 не запустилась. Нативный AmneziaWG awg0 отключён."
         systemctl disable awg-quick@awg0 >/dev/null 2>&1 || true
         ENABLE_NATIVE_AWG=0
-        if [ "${ENABLE_AGH:-0}" -eq 1 ] && [ -f /opt/AdGuardHome/AdGuardHome.yaml ]; then
-            python3 - << 'EOF_AGH_DROP_NAWG2'
-import os, re
-yp = "/opt/AdGuardHome/AdGuardHome.yaml"
-txt = open(yp, "r", encoding="utf-8").read()
-new_txt = re.sub(r"^[ \t]*-[ \t]*10\.9\.0\.1[ \t]*\n", "", txt, flags=re.M)
-if new_txt != txt:
-    open(yp + ".tmp", "w", encoding="utf-8").write(new_txt)
-    os.chmod(yp + ".tmp", 0o600)
-    os.replace(yp + ".tmp", yp)
-EOF_AGH_DROP_NAWG2
-            systemctl restart AdGuardHome 2>/dev/null || true
-        fi
+        rollback_native_awg_in_xui_and_agh
     fi
 fi
 
@@ -7455,8 +8341,9 @@ if ! apt-get install -y python3-venv python3-pip -q >/dev/null 2>&1; then
 fi
 rm -rf /opt/myprivatecloud/venv
 python3 -m venv /opt/myprivatecloud/venv || die "Ошибка создания venv в /opt/myprivatecloud/venv."
-if ! /opt/myprivatecloud/venv/bin/pip install --no-cache-dir fastapi uvicorn pydantic bcrypt -q; then
-    /opt/myprivatecloud/venv/bin/pip install --no-cache-dir fastapi uvicorn pydantic bcrypt || die "Ошибка установки зависимостей FastAPI в venv."
+MPC_PIP_PKGS=("fastapi==0.115.6" "uvicorn==0.34.0" "pydantic==2.10.4" "bcrypt==4.2.1")
+if ! /opt/myprivatecloud/venv/bin/pip install --no-cache-dir "${MPC_PIP_PKGS[@]}" -q; then
+    /opt/myprivatecloud/venv/bin/pip install --no-cache-dir "${MPC_PIP_PKGS[@]}" || die "Ошибка установки зависимостей FastAPI в venv."
 fi
 if [ ! -x /opt/myprivatecloud/venv/bin/uvicorn ]; then
     die "Исполняемый файл /opt/myprivatecloud/venv/bin/uvicorn не найден."
@@ -7481,6 +8368,7 @@ SSO_AGH_FILE = "/etc/myprivatecloud/sso_agh.json"
 KEY_FILE = "/etc/myprivatecloud/sso.key"
 
 ACTIVE_SESSIONS: Dict[str, float] = {}
+REVOKED_TOKENS: Dict[str, float] = {}
 
 P = 2**255 - 19
 A24 = 121665
@@ -7563,9 +8451,25 @@ def sign_session_token(user: str, ttl: int = 43200) -> str:
             ACTIVE_SESSIONS.pop(k_t, None)
     return token
 
+def revoke_session_token(token: str) -> None:
+    if not token:
+        return
+    now_t = time.time()
+    ACTIVE_SESSIONS.pop(token, None)
+    REVOKED_TOKENS[token] = now_t + 43200.0
+    if len(REVOKED_TOKENS) > 512:
+        for k_r in [k for k, v in REVOKED_TOKENS.items() if v <= now_t]:
+            REVOKED_TOKENS.pop(k_r, None)
+
 def verify_session_token(token: str) -> bool:
     if not token:
         return False
+    now_t = time.time()
+    for rt, r_exp in list(REVOKED_TOKENS.items()):
+        if r_exp <= now_t:
+            REVOKED_TOKENS.pop(rt, None)
+        elif hmac.compare_digest(token, rt):
+            return False
     try:
         padded = token + "=" * (-len(token) % 4)
         raw = base64.urlsafe_b64decode(padded.encode("utf-8")).decode("utf-8")
@@ -7748,6 +8652,11 @@ def verify_credentials(user: str, pwd: str) -> Tuple[bool, str, bool]:
                     return True, canon_user, tfa_on
         except Exception:
             pass
+    try:
+        import bcrypt
+        bcrypt.checkpw(pwd.encode("utf-8")[:72], b"$2b$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy")
+    except Exception:
+        pass
     return False, "", False
 
 def get_canonical_domains() -> Tuple[str, str]:
@@ -7821,7 +8730,7 @@ def get_panel_info() -> Tuple[str, str]:
                 pass
     return port, path
 
-def login_3xui_session(user: str, pwd: str, port: str, base_path: str) -> List[str]:
+def login_3xui_session(user: str, pwd: str, port: str, base_path: str, client_ua: str = "", client_ip: str = "") -> List[str]:
     clean_bp = "/" + base_path.strip("/") + "/" if base_path.strip("/") else "/"
     base_url = f"http://127.0.0.1:{port}{clean_bp}"
     cj = http.cookiejar.CookieJar()
@@ -7832,6 +8741,11 @@ def login_3xui_session(user: str, pwd: str, port: str, base_path: str) -> List[s
         try:
             req_get = urllib.request.Request(probe_path, method="GET")
             req_get.add_header("Accept", "application/json, text/html;q=0.9")
+            if client_ua:
+                req_get.add_header("User-Agent", client_ua)
+            if client_ip:
+                req_get.add_header("X-Real-IP", client_ip)
+                req_get.add_header("X-Forwarded-For", client_ip)
             with opener.open(req_get, timeout=3.0) as r_get:
                 hdr_csrf = r_get.headers.get("X-CSRF-Token") or r_get.headers.get("x-csrf-token")
                 if hdr_csrf:
@@ -7862,6 +8776,11 @@ def login_3xui_session(user: str, pwd: str, port: str, base_path: str) -> List[s
     req_post = urllib.request.Request(f"{base_url}login", data=data, method="POST")
     req_post.add_header("Content-Type", "application/x-www-form-urlencoded")
     req_post.add_header("X-Requested-With", "XMLHttpRequest")
+    if client_ua:
+        req_post.add_header("User-Agent", client_ua)
+    if client_ip:
+        req_post.add_header("X-Real-IP", client_ip)
+        req_post.add_header("X-Forwarded-For", client_ip)
     if csrf_token:
         req_post.add_header("X-CSRF-Token", csrf_token)
 
@@ -7975,29 +8894,27 @@ def build_client_conf(pub_key: str) -> Optional[str]:
     p_dom, _ = get_canonical_domains()
     port_val = srv.get("LISTENPORT", get_native_awg_port())
 
-    return f"""[Interface]
-Address = {c_ip}
-PrivateKey = {c_priv}
-DNS = {dns_ip}
-MTU = {srv.get('MTU', '1360')}
-Jc = {srv.get('JC', '4')}
-Jmin = {srv.get('JMIN', '40')}
-Jmax = {srv.get('JMAX', '70')}
-S1 = {srv.get('S1', '72')}
-S2 = {srv.get('S2', '56')}
-S3 = {srv.get('S3', '32')}
-S4 = {srv.get('S4', '16')}
-H1 = {srv.get('H1', '1407978111')}
-H2 = {srv.get('H2', '1980238350')}
-H3 = {srv.get('H3', '315765535')}
-H4 = {srv.get('H4', '529409274')}
-
-[Peer]
-PublicKey = {s_pub}
-Endpoint = {p_dom}:{port_val}
-AllowedIPs = 0.0.0.0/0
-PersistentKeepalive = 25
-"""
+    iface_lines = [
+        "[Interface]",
+        f"Address = {c_ip}",
+        f"PrivateKey = {c_priv}",
+        f"DNS = {dns_ip}",
+        f"MTU = {srv.get('MTU', '1360')}",
+    ]
+    for _awg_k in ("Jc", "Jmin", "Jmax", "S1", "S2", "S3", "S4", "H1", "H2", "H3", "H4"):
+        _awg_v = srv.get(_awg_k.upper())
+        if _awg_v is not None and _awg_v != "":
+            iface_lines.append(f"{_awg_k} = {_awg_v}")
+    iface_lines.extend([
+        "",
+        "[Peer]",
+        f"PublicKey = {s_pub}",
+        f"Endpoint = {p_dom}:{port_val}",
+        "AllowedIPs = 0.0.0.0/0",
+        "PersistentKeepalive = 25",
+        "",
+    ])
+    return "\n".join(iface_lines)
 EOF_CORE_UTILS
 mv -f /usr/local/bin/myprivatecloud_utils.py.tmp /usr/local/bin/myprivatecloud_utils.py
 chmod 0644 /usr/local/bin/myprivatecloud_utils.py
@@ -8007,7 +8924,7 @@ cat << 'EOF_CORE_PY' > /usr/local/bin/myprivatecloud_core.py.tmp.tmp
 # -*- coding: utf-8 -*-
 import os, sys, subprocess, re, time
 sys.path.insert(0, "/usr/local/bin")
-from typing import Optional, Dict
+from typing import Optional, Dict, List
 from fastapi import FastAPI, HTTPException, Header, Request, status
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel
@@ -8015,7 +8932,7 @@ import uvicorn
 
 from myprivatecloud_utils import (
     CONF_PATH, is_agh_enabled, get_native_awg_port,
-    sign_session_token, verify_session_token,
+    sign_session_token, verify_session_token, revoke_session_token,
     gen_wireguard_keypair, safe_cmd_output,
     awg_file_lock, load_clients, save_clients,
     remove_peer_from_awg_conf,
@@ -8026,6 +8943,7 @@ from myprivatecloud_utils import (
 
 app = FastAPI(title="MyPrivateCloud Core", docs_url=None, redoc_url=None, openapi_url=None)
 _VALID_PUBKEY_RE = re.compile(r"^[A-Za-z0-9+/=]{40,50}$")
+AUTH_FAIL_TRACKER: Dict[str, List[float]] = {}
 
 class AuthIn(BaseModel):
     principal: str
@@ -8044,6 +8962,16 @@ def check_token(authorization: Optional[str]) -> bool:
 
 @app.post("/api/v1/myprivatecloud/auth")
 def api_auth(data: AuthIn, request: Request):
+    client_ip = (request.headers.get("x-real-ip") or (request.client.host if request.client else "") or "127.0.0.1").strip()
+    client_ua = (request.headers.get("user-agent") or "").strip()
+    now_t = time.time()
+    recent_fails = [t for t in AUTH_FAIL_TRACKER.get(client_ip, []) if now_t - t < 60.0]
+    if recent_fails:
+        AUTH_FAIL_TRACKER[client_ip] = recent_fails
+    else:
+        AUTH_FAIL_TRACKER.pop(client_ip, None)
+    if len(recent_fails) >= 10:
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="Слишком много попыток входа. Повторите позже.")
     user = data.principal.strip()
     pwd = data.secret.strip()
     ok_auth, canon_user, tfa_enabled = verify_credentials(user, pwd)
@@ -8071,13 +8999,21 @@ def api_auth(data: AuthIn, request: Request):
         }
         resp = JSONResponse(content=resp_data)
 
+        AUTH_FAIL_TRACKER.pop(client_ip, None)
         # Бесшовный SSO-мост в 3X-UI (CSRF + все cookies)
-        cookies_3xui = login_3xui_session(canon_user, pwd, panel_port, panel_url)
+        cookies_3xui = login_3xui_session(canon_user, pwd, panel_port, panel_url, client_ua=client_ua, client_ip=client_ip)
         for ck in cookies_3xui:
             resp.headers.append("Set-Cookie", ck)
         return resp
+    AUTH_FAIL_TRACKER.setdefault(client_ip, []).append(time.time())
     time.sleep(0.5)
     raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Доступ запрещен.")
+
+@app.post("/api/v1/myprivatecloud/logout")
+def api_logout(token: Optional[str] = Header(None, alias="Authorization")):
+    if token and token.startswith("Bearer "):
+        revoke_session_token(token[7:].strip())
+    return {"status": "ok"}
 
 @app.get("/api/v1/myprivatecloud/verify-token")
 def api_verify_token(request: Request):
@@ -8122,8 +9058,9 @@ def api_verify_token(request: Request):
                 agh_auth = get_agh_basic_auth()
                 if agh_auth:
                     headers["X-AGH-Auth"] = agh_auth
-        resp = Response(status_code=200, headers=headers)
         if issue_cookie and active_token:
+            headers["X-SSO-Redir"] = "1"
+            resp = Response(status_code=401, headers=headers)
             resp.set_cookie(
                 key="agh_sso_token",
                 value=active_token,
@@ -8133,7 +9070,8 @@ def api_verify_token(request: Request):
                 samesite="lax",
                 path="/"
             )
-        return resp
+            return resp
+        return Response(status_code=200, headers=headers)
     return Response(status_code=403, headers={"Cache-Control": "no-store, private"})
 
 @app.get("/api/v1/myprivatecloud/status")
@@ -8200,10 +9138,13 @@ def api_peer_add(data: PeerAddIn, token: Optional[str] = Header(None, alias="Aut
         raise HTTPException(status_code=401, detail="Unauthorized")
     if not os.path.exists(CONF_PATH):
         raise HTTPException(status_code=400, detail="AWG is not enabled")
-    name = re.sub(r"[^a-zA-Z0-9_-]", "", data.name).strip() or "Client"
+    name = (re.sub(r"[^a-zA-Z0-9_-]", "", data.name).strip() or "Client")[:32]
     priv, pub = gen_wireguard_keypair()
 
     with awg_file_lock():
+        clients = load_clients()
+        if any(str(c.get("name", "")).lower() == name.lower() for c in clients.values() if isinstance(c, dict)):
+            raise HTTPException(status_code=400, detail=f"Имя '{name}' уже используется")
         with open(CONF_PATH, "r", encoding="utf-8", errors="ignore") as f:
             lines = f.readlines()
         used_octets = {1}
@@ -8222,11 +9163,13 @@ def api_peer_add(data: PeerAddIn, token: Optional[str] = Header(None, alias="Aut
             raise HTTPException(status_code=500, detail=f"awg0 interface error: {(awg_res.stderr or '').strip() or 'awg set failed'}")
         new_conf = "".join(lines).rstrip() + f"\n\n# --- Client: {name} ---\n[Peer]\nPublicKey = {pub}\nAllowedIPs = {client_ip}\n"
         tmp_c = CONF_PATH + ".tmp"
-        with open(tmp_c, "w", encoding="utf-8") as f:
-            f.write(new_conf)
-        os.chmod(tmp_c, 0o600)
-        os.replace(tmp_c, CONF_PATH)
-        clients = load_clients()
+        try:
+            with os.fdopen(os.open(tmp_c, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
+                f.write(new_conf)
+            os.replace(tmp_c, CONF_PATH)
+        except Exception as exc:
+            subprocess.run(["awg", "set", "awg0", "peer", pub, "remove"], capture_output=True)
+            raise HTTPException(status_code=500, detail=f"Config write error: {exc}")
         clients[pub] = {"name": name, "private_key": priv, "public_key": pub, "ip": client_ip}
         save_clients(clients)
     return {"status": "ok", "public_key": pub, "ip": client_ip, "name": name}
@@ -8244,9 +9187,8 @@ def api_peer_remove(data: PeerRemoveIn, token: Optional[str] = Header(None, alia
                     txt = f.read()
                 new_txt = remove_peer_from_awg_conf(txt, pub)
                 tmp_c = CONF_PATH + ".tmp"
-                with open(tmp_c, "w", encoding="utf-8") as f:
+                with os.fdopen(os.open(tmp_c, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
                     f.write(new_txt)
-                os.chmod(tmp_c, 0o600)
                 os.replace(tmp_c, CONF_PATH)
             clients = load_clients()
             if pub in clients:
@@ -8264,13 +9206,22 @@ def api_peer_qr(key: str, token: Optional[str] = Header(None, alias="Authorizati
     conf_str = build_client_conf(key_clean)
     if not conf_str:
         raise HTTPException(status_code=404, detail="Peer Not Found")
-    p = subprocess.Popen(["qrencode", "-t", "PNG", "-s", "8", "-m", "2", "-o", "-"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    img_out, _ = p.communicate(input=conf_str.encode("utf-8"))
+    try:
+        res_qr = subprocess.run(["qrencode", "-t", "PNG", "-s", "8", "-m", "2", "-o", "-"], input=conf_str.encode("utf-8"), capture_output=True, timeout=5)
+    except Exception:
+        res_qr = None
+    img_out = res_qr.stdout if (res_qr and res_qr.returncode == 0 and res_qr.stdout) else b""
     c_type = "image/png"
     if not img_out:
-        p_svg = subprocess.Popen(["qrencode", "-t", "SVG", "-m", "2", "-o", "-"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        img_out, _ = p_svg.communicate(input=conf_str.encode("utf-8"))
-        c_type = "image/svg+xml"
+        try:
+            res_svg = subprocess.run(["qrencode", "-t", "SVG", "-m", "2", "-o", "-"], input=conf_str.encode("utf-8"), capture_output=True, timeout=5)
+            if res_svg.returncode == 0 and res_svg.stdout:
+                img_out = res_svg.stdout
+                c_type = "image/svg+xml"
+        except Exception:
+            pass
+    if not img_out:
+        raise HTTPException(status_code=500, detail="QR generation failed")
     return Response(content=img_out, media_type=c_type, headers={"Cache-Control": "no-store, private"})
 
 @app.get("/api/v1/myprivatecloud/storage/node/key")
@@ -8340,7 +9291,7 @@ RestrictRealtime=true
 RestrictSUIDSGID=true
 LockPersonality=true
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
-CapabilityBoundingSet=CAP_NET_ADMIN CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH
+CapabilityBoundingSet=CAP_NET_ADMIN
 AmbientCapabilities=
 SystemCallArchitectures=native
 SystemCallFilter=@system-service
@@ -8348,7 +9299,8 @@ SystemCallFilter=~@mount @swap @reboot @module @raw-io @obsolete @debug @cpu-emu
 IPAddressDeny=any
 IPAddressAllow=localhost
 UMask=0077
-ReadWritePaths=-/etc/amnezia/amneziawg -/etc/x-ui -/usr/local/x-ui/bin -/etc/myprivatecloud
+ReadOnlyPaths=-/usr/local/x-ui/bin -/etc/nginx/conf.d -/opt/AdGuardHome
+ReadWritePaths=-/etc/amnezia/amneziawg -/etc/myprivatecloud -/etc/x-ui
 LimitNOFILE=1048576
 LimitNPROC=512
 
@@ -8437,7 +9389,19 @@ for ln in res.stdout.splitlines():
     if not m:
         continue
     num, body, cmt = int(m.group(1)), m.group(2), m.group(3).strip()
+    known_internal_ports = {3000, 8088, 9443, 10443, 11111, 20443, 40443, 41443, 42443, 45443, 46443, 50443, 55443, 62789}
     if cmt not in managed_comments:
+        m_ip_p = re.match(r"^(\d+)/(tcp|udp)(?:\s+\(v6\))?\s+ALLOW\b", body, re.I)
+        if m_ip_p and int(m_ip_p.group(1)) in known_internal_ports:
+            p_chk, pr_chk = int(m_ip_p.group(1)), m_ip_p.group(2).lower()
+            is_live_vpn = (
+                (pr_chk == "tcp" and str(p_chk) == ssh_p)
+                or (pr_chk == "udp" and hy2_on and hy2_p == str(p_chk))
+                or (pr_chk == "udp" and nawg_on and nawg_p == str(p_chk))
+                or (pr_chk == "udp" and awg3_on and awg3_p == str(p_chk))
+            )
+            if not is_live_vpn:
+                to_delete.append(num)
         continue
     keep = False
     if cmt in ("SSH", "SSH Target Port"):
@@ -8483,8 +9447,9 @@ elif validate_port "${AWG_V3_PORT:-}"; then
 fi
 
 if [ -f /etc/ufw/before.rules ]; then cp -a /etc/ufw/before.rules /tmp/ufw_before_pre_b10.bak 2>/dev/null || true; fi
+if [ -f /etc/ufw/before6.rules ]; then cp -a /etc/ufw/before6.rules /tmp/ufw_before6_pre_b10.bak 2>/dev/null || true; fi
 
-export HY2_PORT ENABLE_NATIVE_AWG NATIVE_AWG_PORT ENABLE_AWG_V3 ENABLE_AGH DEFAULT_IF BLOCK_PING
+export HY2_PORT ENABLE_NATIVE_AWG NATIVE_AWG_PORT ENABLE_AWG_V3 ENABLE_AGH DEFAULT_IF BLOCK_PING DISABLE_IPV6
 python3 - << 'EOF_UFW_PYTHON'
 # -*- coding: utf-8 -*-
 import os, sys, re, subprocess
@@ -8530,10 +9495,10 @@ if awg_native and enable_agh:
 
 fwd_lines = ["# START HARDENED FORWARD"]
 if awg_native:
-    fwd_lines.append("-A ufw-before-forward -s 10.9.0.0/24 -j ACCEPT")
+    fwd_lines.append(f"-A ufw-before-forward -s 10.9.0.0/24 -o {default_if} -j ACCEPT")
     fwd_lines.append(f"-A ufw-before-forward -i {default_if} -d 10.9.0.0/24 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT")
 if awg3:
-    fwd_lines.append("-A ufw-before-forward -s 10.8.1.0/24 -j ACCEPT")
+    fwd_lines.append(f"-A ufw-before-forward -s 10.8.1.0/24 -o {default_if} -j ACCEPT")
     fwd_lines.append(f"-A ufw-before-forward -i {default_if} -d 10.8.1.0/24 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT")
 fwd_lines.append("# END HARDENED FORWARD")
 
@@ -8600,10 +9565,65 @@ except FileNotFoundError:
     pass
 
 tmp_r = rules_file + ".tmp"
-with open(tmp_r, "w", encoding="utf-8") as f:
+with os.fdopen(os.open(tmp_r, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
     f.write(final_body)
-os.chmod(tmp_r, 0o600)
 os.replace(tmp_r, rules_file)
+
+rules6_file = "/etc/ufw/before6.rules"
+if os.environ.get("DISABLE_IPV6", "0") != "1" and os.path.exists(rules6_file):
+    with open(rules6_file, "r", encoding="utf-8") as f6:
+        c6 = f6.read()
+    c6 = re.sub(r"# START HARDENED SECURITY[\s\S]*?# END HARDENED SECURITY\n*", "", c6)
+    sec6_lines = [
+        "# START HARDENED SECURITY",
+        "-A ufw6-before-input -m conntrack --ctstate INVALID -j DROP",
+        "-A ufw6-before-input -p tcp --tcp-flags ALL NONE -j DROP",
+        "-A ufw6-before-input -p tcp --tcp-flags ALL ALL -j DROP",
+        "-A ufw6-before-input -p tcp --tcp-flags SYN,FIN SYN,FIN -j DROP",
+        "# END HARDENED SECURITY",
+    ]
+    out6 = []
+    in_f6 = False
+    sec6_ins = False
+    last_ch6 = -1
+    for ln6 in c6.splitlines():
+        st6 = ln6.strip()
+        if st6 == "*filter":
+            in_f6 = True
+            out6.append(ln6)
+            continue
+        if in_f6 and st6 == "COMMIT":
+            if not sec6_ins:
+                ins6_at = max(last_ch6 + 1, 0)
+                for off6, sl6 in enumerate(sec6_lines):
+                    out6.insert(ins6_at + off6, sl6)
+                sec6_ins = True
+            in_f6 = False
+            out6.append(ln6)
+            continue
+        if in_f6 and st6.startswith(":"):
+            out6.append(ln6)
+            last_ch6 = len(out6) - 1
+            continue
+        if in_f6 and block_ping and re.match(r"^-A\s+ufw6-before-input\s+-p\s+ipv6-icmp\s+--icmpv6-type\s+echo-request\s+-j\s+ACCEPT\b", st6):
+            ln6 = re.sub(r"-j\s+ACCEPT\b", "-j DROP", ln6)
+        elif in_f6 and (not block_ping) and re.match(r"^-A\s+ufw6-before-input\s+-p\s+ipv6-icmp\s+--icmpv6-type\s+echo-request\s+-j\s+DROP\b", st6):
+            ln6 = re.sub(r"-j\s+DROP\b", "-j ACCEPT", ln6)
+        out6.append(ln6)
+        if in_f6 and not sec6_ins and re.match(r"^-A\s+ufw6-before-input\b.*--(ct)?state\s+(RELATED,ESTABLISHED|ESTABLISHED,RELATED)\b.*-j\s+ACCEPT\b", st6):
+            out6.extend(sec6_lines)
+            sec6_ins = True
+    final_b6 = "\n".join(out6).strip() + "\n"
+    try:
+        r6 = subprocess.run(["ip6tables-restore", "--test"], input=final_b6, text=True, capture_output=True)
+        if r6.returncode != 0:
+            sys.exit(f"[X] Ошибка синтаксиса собранного /etc/ufw/before6.rules: {r6.stderr.strip()}")
+    except FileNotFoundError:
+        pass
+    tmp_r6 = rules6_file + ".tmp"
+    with os.fdopen(os.open(tmp_r6, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f6:
+        f6.write(final_b6)
+    os.replace(tmp_r6, rules6_file)
 EOF_UFW_PYTHON
 
 DENIED_PORTS=("$PANEL_PORT" "$SUB_PORT" 8088 9443 3000 20443)
@@ -8623,17 +9643,20 @@ for dp in "${DENIED_PORTS[@]}"; do
 done
 
 if ! ufw --force enable >/dev/null 2>&1 || ! ufw reload >/dev/null 2>&1; then
-    warn "Ошибка активации UFW; откат /etc/ufw/before.rules из временного снимка."
+    warn "Ошибка активации UFW; откат /etc/ufw/before*.rules из временных снимков."
     if [ -f /tmp/ufw_before_pre_b10.bak ]; then
         cp -a /tmp/ufw_before_pre_b10.bak /etc/ufw/before.rules
-        ufw --force enable >/dev/null 2>&1 || true
     fi
-    die "Не удалось активировать фаервол UFW с правилами /etc/ufw/before.rules."
+    if [ -f /tmp/ufw_before6_pre_b10.bak ]; then
+        cp -a /tmp/ufw_before6_pre_b10.bak /etc/ufw/before6.rules
+    fi
+    ufw --force enable >/dev/null 2>&1 || true
+    die "Не удалось активировать фаервол UFW с правилами /etc/ufw/before*.rules."
 fi
 if ! ufw status 2>/dev/null | grep -qiE '^Status:\s*active'; then
     die "Фаервол UFW не перешёл в активное состояние."
 fi
-rm -f /tmp/ufw_before_pre_b10.bak 2>/dev/null || true
+rm -f /tmp/ufw_before_pre_b10.bak /tmp/ufw_before6_pre_b10.bak 2>/dev/null || true
 
 MSS_SCRIPT="/usr/local/bin/apply-mss-clamp.sh"
 cat << EOF_MSS_SCRIPT > "${MSS_SCRIPT}.tmp"
@@ -8641,12 +9664,12 @@ cat << EOF_MSS_SCRIPT > "${MSS_SCRIPT}.tmp"
 set -Eeuo pipefail
 while iptables -t nat -D POSTROUTING -s 10.9.0.0/24 -o ${DEFAULT_IF} -j MASQUERADE 2>/dev/null; do :; done
 while iptables -t nat -D POSTROUTING -s 10.8.1.0/24 -o ${DEFAULT_IF} -j MASQUERADE 2>/dev/null; do :; done
-iptables -t nat -D POSTROUTING -j HARDENED_NAT 2>/dev/null || true
+while iptables -t nat -D POSTROUTING -j HARDENED_NAT 2>/dev/null; do :; done
 iptables -t nat -F HARDENED_NAT 2>/dev/null || true
 iptables -t nat -X HARDENED_NAT 2>/dev/null || true
 iptables -t nat -N HARDENED_NAT
 
-iptables -t mangle -D FORWARD -j HARDENED_MSS 2>/dev/null || true
+while iptables -t mangle -D FORWARD -j HARDENED_MSS 2>/dev/null; do :; done
 iptables -t mangle -F HARDENED_MSS 2>/dev/null || true
 iptables -t mangle -X HARDENED_MSS 2>/dev/null || true
 iptables -t mangle -N HARDENED_MSS
@@ -8695,6 +9718,16 @@ WantedBy=multi-user.target
 EOF_MSS_SVC
 mv -f /etc/systemd/system/network-mss-clamp.service.tmp /etc/systemd/system/network-mss-clamp.service
 chmod 0644 /etc/systemd/system/network-mss-clamp.service
+mkdir -p /etc/systemd/system/ufw.service.d
+cat << EOF_UFW_DROPIN > /etc/systemd/system/ufw.service.d/99-mss-clamp.conf.tmp
+[Unit]
+Wants=network-mss-clamp.service
+
+[Service]
+ExecStartPost=-${MSS_SCRIPT}
+EOF_UFW_DROPIN
+mv -f /etc/systemd/system/ufw.service.d/99-mss-clamp.conf.tmp /etc/systemd/system/ufw.service.d/99-mss-clamp.conf
+chmod 0644 /etc/systemd/system/ufw.service.d/99-mss-clamp.conf
 systemctl daemon-reload 2>/dev/null || true
 systemctl enable --now network-mss-clamp.service >/dev/null 2>&1 || true
 systemctl restart network-mss-clamp.service >/dev/null 2>&1 || true
@@ -8827,22 +9860,64 @@ while fuser /var/lib/dpkg/lock-frontend /var/lib/apt/lists/lock >/dev/null 2>&1;
 done
 
 patch_awg_compat_sources || true
-apt-get update -q
-if dpkg -l linux-image-generic >/dev/null 2>&1; then
-    apt-get install -y -q linux-headers-generic 2>/dev/null || true
-elif dpkg -l linux-image-amd64 >/dev/null 2>&1; then
-    apt-get install -y -q linux-headers-amd64 2>/dev/null || true
-elif dpkg -l linux-image-arm64 >/dev/null 2>&1; then
-    apt-get install -y -q linux-headers-arm64 2>/dev/null || true
+apt-get -o DPkg::Lock::Timeout=120 update -q
+if dpkg-query -W -f="\${Status}" linux-image-generic 2>/dev/null | grep -q "install ok installed"; then
+    apt-get -o DPkg::Lock::Timeout=120 install -y -q linux-headers-generic 2>/dev/null || true
+elif dpkg-query -W -f="\${Status}" linux-image-cloud-amd64 2>/dev/null | grep -q "install ok installed" || [[ "$(uname -r)" == *"-cloud-amd64" ]]; then
+    apt-get -o DPkg::Lock::Timeout=120 install -y -q linux-headers-cloud-amd64 2>/dev/null || true
+elif dpkg-query -W -f="\${Status}" linux-image-cloud-arm64 2>/dev/null | grep -q "install ok installed" || [[ "$(uname -r)" == *"-cloud-arm64" ]]; then
+    apt-get -o DPkg::Lock::Timeout=120 install -y -q linux-headers-cloud-arm64 2>/dev/null || true
+elif dpkg-query -W -f="\${Status}" linux-image-amd64 2>/dev/null | grep -q "install ok installed"; then
+    apt-get -o DPkg::Lock::Timeout=120 install -y -q linux-headers-amd64 2>/dev/null || true
+elif dpkg-query -W -f="\${Status}" linux-image-arm64 2>/dev/null | grep -q "install ok installed"; then
+    apt-get -o DPkg::Lock::Timeout=120 install -y -q linux-headers-arm64 2>/dev/null || true
 fi
 
-if ! apt-get upgrade --with-new-pkgs -y -q -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold"; then
+NGINX_WAS_HELD=0
+NGINX_TEMP_HELD=0
+# shellcheck disable=SC2317
+release_temp_nginx_hold() {
+    local rc=$?
+    trap - ERR EXIT INT TERM
+    if [ "${NGINX_TEMP_HELD:-0}" -eq 1 ]; then
+        apt-mark unhold nginx >/dev/null 2>&1 || true
+    fi
+    exit "$rc"
+}
+if apt-mark showhold 2>/dev/null | grep -qx 'nginx'; then
+    NGINX_WAS_HELD=1
+elif dpkg -s nginx >/dev/null 2>&1; then
+    if apt-mark hold nginx >/dev/null 2>&1; then
+        NGINX_TEMP_HELD=1
+        trap release_temp_nginx_hold ERR EXIT INT TERM
+    fi
+fi
+
+if ! apt-get -o DPkg::Lock::Timeout=120 upgrade --with-new-pkgs -y -q -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold"; then
     warn "Обнаружен сбой apt-get upgrade (возможен DKMS postinst); применяю патч совместимости AWG и повторяю..."
     patch_awg_compat_sources || true
     dpkg --configure -a || true
-    apt-get install -f -y -q -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold"
+    apt-get -o DPkg::Lock::Timeout=120 install -f -y -q -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold"
 fi
-apt-get autoremove -y -q
+
+if [ "$NGINX_WAS_HELD" -eq 0 ] && dpkg -s nginx >/dev/null 2>&1; then
+    apt-mark unhold nginx >/dev/null 2>&1 || true
+    NGINX_TEMP_HELD=0
+    NGINX_CAND=$(apt-cache policy nginx 2>/dev/null | awk '/Candidate:/{print $2}')
+    NGINX_INST=$(apt-cache policy nginx 2>/dev/null | awk '/Installed:/{print $2}')
+    if [ -n "$NGINX_CAND" ] && [ "$NGINX_CAND" != "(none)" ] && [ -n "$NGINX_INST" ] && [ "$NGINX_CAND" != "$NGINX_INST" ]; then
+        cp -a /etc/nginx "${BACKUP_DIR}/nginx_cfg_${TS}" 2>/dev/null || true
+        if apt-get -o DPkg::Lock::Timeout=120 install -y -q --only-upgrade -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" nginx; then
+            if command -v nginx >/dev/null 2>&1 && nginx -t >/dev/null 2>&1; then
+                systemctl reload nginx 2>/dev/null || true
+                log "Nginx безопасно обновлён до ${NGINX_CAND} (nginx -t PASS)."
+            else
+                warn "КРИТИЧНО: nginx -t провалился после обновления Nginx до ${NGINX_CAND}! Бэкап конфига: ${BACKUP_DIR}/nginx_cfg_${TS}. Блокирую перезагрузку."
+                exit 1
+            fi
+        fi
+    fi
+fi
 
 REBOOT_NEEDED=0
 if [ -f /var/run/reboot-required ]; then
@@ -8860,29 +9935,40 @@ while IFS= read -r kcand; do
 done < <(find /lib/modules -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null | sort -V || true)
 
 if [ "$REBOOT_NEEDED" -eq 1 ] || [ "$NEW_KERNEL" != "$RUNNING_KERNEL" ]; then
-    AWG_DKMS_VER=$(dkms status 2>/dev/null | awk -F'[/,:]' '/amneziawg/{gsub(/^[[:space:]]+|[[:space:]]+$/, "", $2); print $2; exit}' || true)
-    if [ -n "$AWG_DKMS_VER" ]; then
-        log "Обнаружен модуль AmneziaWG ($AWG_DKMS_VER). Верификация компиляции под ядро $NEW_KERNEL..."
+    mapfile -t AWG_DKMS_VERS < <(dkms status 2>/dev/null | awk -F'[/,:]' '/amneziawg/{gsub(/^[[:space:]]+|[[:space:]]+$/, "", $2); print $2}' | sort -u || true)
+    if [ "${#AWG_DKMS_VERS[@]}" -gt 0 ]; then
+        AWG_READY_VER=""
         patch_awg_compat_sources || true
-        if ! dkms status -m amneziawg -v "$AWG_DKMS_VER" -k "$NEW_KERNEL" 2>/dev/null | grep -q "installed"; then
-            log "Принудительная сборка amneziawg/$AWG_DKMS_VER под новое ядро $NEW_KERNEL..."
-            dkms build -m amneziawg -v "$AWG_DKMS_VER" -k "$NEW_KERNEL" 2>/dev/null || true
-            dkms install -m amneziawg -v "$AWG_DKMS_VER" -k "$NEW_KERNEL" 2>/dev/null || true
-        fi
+        for _av in "${AWG_DKMS_VERS[@]}"; do
+            [ -n "$_av" ] || continue
+            log "Обнаружен модуль AmneziaWG ($_av). Верификация компиляции под ядро $NEW_KERNEL..."
+            if ! dkms status -m amneziawg -v "$_av" -k "$NEW_KERNEL" 2>/dev/null | grep -q "installed"; then
+                log "Принудительная сборка amneziawg/$_av под новое ядро $NEW_KERNEL..."
+                dkms build -m amneziawg -v "$_av" -k "$NEW_KERNEL" 2>/dev/null || true
+                dkms install -m amneziawg -v "$_av" -k "$NEW_KERNEL" 2>/dev/null || true
+            fi
+            if dkms status -m amneziawg -v "$_av" -k "$NEW_KERNEL" 2>/dev/null | grep -q "installed"; then
+                AWG_READY_VER="$_av"
+                break
+            fi
+        done
 
-        if dkms status -m amneziawg -v "$AWG_DKMS_VER" -k "$NEW_KERNEL" 2>/dev/null | grep -q "installed"; then
-            log "Модуль amneziawg/$AWG_DKMS_VER успешно верифицирован для ядра $NEW_KERNEL. Перезагрузка..."
+        if [ -n "$AWG_READY_VER" ]; then
+            apt-get -o DPkg::Lock::Timeout=120 autoremove -y -q || true
+            log "Модуль amneziawg/$AWG_READY_VER успешно верифицирован для ядра $NEW_KERNEL. Перезагрузка..."
             systemctl reboot
         else
-            warn "ВНИМАНИЕ (CIRCUIT BREAKER): amneziawg/$AWG_DKMS_VER НЕ скомпилировался под ядро $NEW_KERNEL!"
+            warn "ВНИМАНИЕ (CIRCUIT BREAKER): ни одна версия amneziawg (${AWG_DKMS_VERS[*]}) НЕ скомпилировалась под ядро $NEW_KERNEL!"
             warn "Перезагрузка заблокирована для защиты работы туннелей. Сервер остается на стабильном ядре $RUNNING_KERNEL."
             exit 0
         fi
     else
+        apt-get -o DPkg::Lock::Timeout=120 autoremove -y -q || true
         log "Модуль amneziawg не используется. Безопасная регламентная перезагрузка..."
         systemctl reboot
     fi
 else
+    apt-get -o DPkg::Lock::Timeout=120 autoremove -y -q || true
     log "Регламентное обслуживание завершено успешно. Смена ядра не производилась."
 fi
 EOF_AUTO_MAINT
@@ -9086,11 +10172,37 @@ if [ "${ENABLE_AWG_V3:-0}" -eq 1 ]; then
 fi
 
 CRED_FILE="/root/vpn_credentials.txt"
+CRED_PLAIN_PASS=1
+if ! prompt_yes_no "Сохранять пароли администратора открытым текстом в ${CRED_FILE} (chmod 0600)?" "y"; then
+    CRED_PLAIN_PASS=0
+fi
+CRED_PANEL_PASS_DISP="${ADMIN_PASS}"
+CRED_AGH_PASS_DISP="${AGH_PASS}"
+if [ "$CRED_PLAIN_PASS" -eq 0 ]; then
+    CRED_PANEL_PASS_DISP="[СКРЫТО ПО ЗАПРОСУ]"
+    CRED_AGH_PASS_DISP="[СКРЫТО ПО ЗАПРОСУ]"
+    if [ "${ENABLE_AGH:-0}" -eq 1 ]; then
+        AGH_CRED_BLOCK=$(cat << EOF_AGH_CRED_MASK
+[ ПРИВАТНЫЙ ADGUARD HOME DOH ]
+Веб-интерфейс:         https://${AGH_DOMAIN}/
+Логин администратора:  ${AGH_USER}
+Пароль администратора: ${CRED_AGH_PASS_DISP}
+URL DoH для роутера:   https://${AGH_DOMAIN}/dns-query/${AGH_CLIENT_ID}
+Телеметрия (24ч RAM):  $([ "${AGH_RAM_TELEMETRY:-0}" = "1" ] && echo "Включена (tmpfs /run/adguardhome, ${AGH_TMPFS_SIZE})" || echo "Отключена (Strict Zero-Log)")
+EOF_AGH_CRED_MASK
+)
+        AGH_CRED_BLOCK+=$'\n\n'
+    fi
+    if [ "$INSTALL_MODE" = "1" ]; then
+        PANEL_AUTH_CRED_BLOCK="Логин администратора:  ${REAL_ADMIN_USER}
+Пароль администратора: ${CRED_PANEL_PASS_DISP}"
+    fi
+fi
 (
     umask 077
     cat << EOF > "$CRED_FILE.tmp"
 =====================================================================
-  УЧЕТНЫЕ ДАННЫЕ ВАШЕГО СЕРВЕРА (Hardened Master Engine v3.9)
+  УЧЕТНЫЕ ДАННЫЕ ВАШЕГО СЕРВЕРА (Hardened Master Engine v4.0)
   ОС: $(grep PRETTY_NAME /etc/os-release | cut -d= -f2 | tr -d '"')
   Ядро Xray-core: ${DETECTED_XRAY_VER} (Pinned)
   Nginx Mainline: ${INSTALLED_NGINX_VER} (proxy_http_version 2)
@@ -9102,7 +10214,7 @@ CRED_FILE="/root/vpn_credentials.txt"
 Точка входа:           https://${PRIMARY_DOMAIN}/
 Инструкция:            Нажмите кнопку «${DECOY_BTN_LABEL}» в правом верхнем углу шапки сайта MyPrivateCloud.
                        В открывшейся замаскированной форме введите логин: ${REAL_ADMIN_USER}
-                       и пароль: $([ "$INSTALL_MODE" = "1" ] && echo "${ADMIN_PASS}" || echo "Ваш пароль администратора 3X-UI")
+                       и пароль: $([ "$INSTALL_MODE" = "1" ] && echo "${CRED_PANEL_PASS_DISP}" || echo "Ваш пароль администратора 3X-UI")
                        После входа в памяти браузера откроется меню модулей:
                        ${SSO_MENU_ITEMS}
 
@@ -9143,7 +10255,7 @@ done
 
 echo
 echo -e "${GREEN}=====================================================================${NC}"
-echo -e "${GREEN}  СИСТЕМА УСПЕШНО РАЗВЕРНУТА (v3.9 MyPrivateCloud ULTRA)!            ${NC}"
+echo -e "${GREEN}  СИСТЕМА УСПЕШНО РАЗВЕРНУТА (v4.0 MyPrivateCloud ULTRA)!            ${NC}"
 echo -e "${GREEN}=====================================================================${NC}"
 echo -e "  Сайт-маскировка MyPrivateCloud:  ${CYAN}https://${PRIMARY_DOMAIN}/${NC}"
 echo -e "  Скрытый SSO Hub:             ${WHITE}Кнопка «${DECOY_BTN_LABEL}» в правом верхнем углу шапки${NC}"
@@ -9156,6 +10268,10 @@ echo -e "  Сетевой адаптер (WAN):       ${GREEN}${DEFAULT_IF} (Uni
 echo -e "  Веб-шлюз Nginx Mainline:     ${GREEN}${INSTALLED_NGINX_VER} (L4 Ingress 443/tcp, Zero-SNI Shield, Port 80 444 Drop)${NC}"
 if [ "${ENABLE_BBR_TUNING:-0}" -eq 1 ]; then
     echo -e "  Тюнинг ядра (BBR/FQ/TFO):    ${GREEN}Активен (BBR + Loose rp_filter + MTU Probing)${NC}"
+fi
+DASH_SWAP_SUM=$(get_active_swap_summary)
+if [ "$DASH_SWAP_SUM" != "Отсутствует" ]; then
+    echo -e "  Подкачка (Swap / ZRAM):      ${GREEN}${DASH_SWAP_SUM}${NC}"
 fi
 if [ "${ENABLE_AUTO_UPDATE:-0}" -eq 1 ]; then
     if [ "${ENABLE_NATIVE_AWG:-0}" -eq 1 ]; then
@@ -9188,6 +10304,7 @@ if [ "${ENABLE_AWG_V3:-0}" -eq 1 ]; then
 fi
 if [ "${ENABLE_AGH:-0}" -eq 1 ]; then
     echo -e "  ${WHITE}Панель AdGuard Home:${NC}         ${CYAN}https://${AGH_DOMAIN}/${NC}"
+    echo -e "  ${WHITE}AGH Логин / Пароль:${NC}          ${WHITE}${AGH_USER}${NC} / ${YELLOW}${BOLD}${AGH_PASS}${NC}"
     echo -e "  ${WHITE}Приватный DoH для роутера:${NC}   ${GREEN}https://${AGH_DOMAIN}/dns-query/${AGH_CLIENT_ID}${NC}"
     echo -e "  ${WHITE}AGH Журнал/Статистика (24ч):${NC} $([ "${AGH_RAM_TELEMETRY:-0}" = "1" ] && echo "${GREEN}RAM tmpfs /run/adguardhome (${AGH_TMPFS_SIZE})${NC}" || echo "${GREEN}Отключены (Strict Zero-Log)${NC}")"
 fi
@@ -9264,9 +10381,9 @@ class Cfg:
     nawg_p: int = 0; awg3_p: int = 0; en_agh: bool = False; en_nawg: bool = False
     r_ports: List[int] = field(default_factory=list); db: str = ""; rl: bool = False; to: float = 4.0; pub_ip: str = ""
 
-def cmd(args: List[str], to: int = 10) -> Tuple[int, str, str]:
+def cmd(args: List[str], to: int = 10, env: Optional[Dict[str, str]] = None) -> Tuple[int, str, str]:
     try:
-        p = subprocess.run(args, capture_output=True, text=True, timeout=to)
+        p = subprocess.run(args, capture_output=True, text=True, timeout=to, env=env)
         return p.returncode, p.stdout, p.stderr
     except Exception as e:
         return -1, "", str(e)
@@ -9876,7 +10993,7 @@ def run_remote_checks(cfg: Cfg) -> List[Check]:
     # R5: xHTTP, SUB_PATH / PANEL_PATH Differential Oracle & AdGuard DoH
     scan_cooled = False
     if cfg.p_dom and cfg.xhttp_p:
-        time.sleep(4.2 if cfg.rl else 3.5)
+        time.sleep(5.5 if cfg.rl else 4.2)
         scan_cooled = True
         xp = "/" + cfg.xhttp_p.strip("/") + "/"
         try:
@@ -9893,7 +11010,9 @@ def run_remote_checks(cfg: Cfg) -> List[Check]:
             shd, _, _, _, _ = http_sni(cfg.ip, cfg.p_dom, "HEAD", xp, to=cfg.to)
             sop, _, _, _, _ = http_sni(cfg.ip, cfg.p_dom, "OPTIONS", xp, to=cfg.to)
             sgr, _, bgr, _, _ = http_sni(cfg.ip, cfg.p_dom, "POST", xp, {"Content-Type": "application/grpc", "X-Amz-Meta-Trace": "probe"}, secrets.token_bytes(32), to=cfg.to)
+            time.sleep(2.2)
             sr_h = http_sni(cfg.ip, cfg.p_dom, "HEAD", f"/probe-{secrets.token_hex(4)}/", to=cfg.to)[0]
+            time.sleep(2.2)
             sr_g, _, br_g, _, _ = http_sni(cfg.ip, cfg.p_dom, "POST", f"/probe-{secrets.token_hex(4)}/", {"Content-Type": "application/grpc"}, secrets.token_bytes(32), to=cfg.to)
             diff_x = (shd != sr_h or sop != 405 or sgr != sr_g or abs(len(bgr) - len(br_g)) > 64)
             items.append(Check("R5-06", "R5. xHTTP (ML-KEM-768), Sub-Oracle & AdGuard DoH", "Deep xHTTP Probe (HEAD/OPTIONS/gRPC vs 404)", "LOW",
@@ -9904,10 +11023,11 @@ def run_remote_checks(cfg: Cfg) -> List[Check]:
             items.append(Check("R5-01", "R5. xHTTP (ML-KEM-768), Sub-Oracle & AdGuard DoH", "Тест xHTTP", "MEDIUM", "WARN", f"Ошибка: {e}", pub_title="Differential Oracle xHTTP"))
 
     if cfg.p_dom and cfg.sub_p:
-        time.sleep(1.2 if scan_cooled else (4.2 if cfg.rl else 3.5))
+        time.sleep(2.5 if scan_cooled else (5.5 if cfg.rl else 4.2))
         sp_norm = "/" + cfg.sub_p.strip("/") + "/"
         try:
             su_code, su_hdr, su_body, _, _ = http_sni(cfg.ip, cfg.p_dom, "GET", f"{sp_norm}nonexistent-{secrets.token_hex(4)}", {"User-Agent": ""}, to=cfg.to)
+            time.sleep(2.2)
             rnd_code, _, rnd_body, _, _ = http_sni(cfg.ip, cfg.p_dom, "GET", f"/rnd-{secrets.token_hex(4)}", {"User-Agent": ""}, to=cfg.to)
             su_leak = (su_code in (200, 500, 502) or b"3x-ui" in su_body.lower() or "127.0.0.1" in su_hdr.get("location", "") or (su_code == 404 and abs(len(su_body) - len(rnd_body)) > 40))
             items.append(Check("R5-05", "R5. xHTTP (ML-KEM-768), Sub-Oracle & AdGuard DoH", "Изоляция SUB_PATH (Empty-UA & Error Intercept)", "MEDIUM",
@@ -9997,7 +11117,7 @@ def run_local_checks(cfg: Cfg) -> List[Check]:
                 else:
                     nc_l_parts.append("(origin_node_guid IS NULL OR origin_node_guid = '')")
             nc_l = (" AND " + " AND ".join(nc_l_parts)) if nc_l_parts else ""
-            rx = cn.execute(f"SELECT settings, stream_settings FROM inbounds WHERE protocol='vless' AND stream_settings LIKE '%xhttp%'{nc_l} LIMIT 1", nc_l_params).fetchone()
+            rx = cn.execute(f"SELECT settings, stream_settings FROM inbounds WHERE enable=1 AND protocol='vless' AND stream_settings LIKE '%xhttp%'{nc_l} LIMIT 1", nc_l_params).fetchone()
             if rx:
                 xs, xst = json.loads(rx[0]), json.loads(rx[1]); xh = xst.get("xhttpSettings", {}); xm = xh.get("xmux", {})
                 ep = (xst.get("externalProxy") or [{}])[0]; errs = []
@@ -10037,8 +11157,8 @@ def run_local_checks(cfg: Cfg) -> List[Check]:
                     elif mc_ver not in ("0.0.0", "1.1.1"): gfw_warn.append(f"{r_tag}:minClientVer={mc_ver}")
                 items.append(Check("L1-04", "L1. Стек Nginx + Xray v26.7.28", "Аудит REALITY (Aparecium #7280, xver, minClientVer)", "CRITICAL" if ap_bad else "LOW",
                     "FAIL" if ap_bad else ("WARN" if gfw_warn else "PASS"),
-                    f"Критично: {ap_bad}" if ap_bad else (f"GFW warning в логах Xray: {gfw_warn} (empty-SNI #7280 защищён)." if gfw_warn else "serverNames без пустых строк (#7280 OK), xver корректен."),
-                    "Уберите '' из serverNames и проверьте xver" if ap_bad else ("Уберите minClientVer в realitySettings для исключения GFW-предупреждений Xray" if gfw_warn else ""),
+                    f"Критично: {ap_bad}" if ap_bad else (f"Замечание minClientVer: {gfw_warn} (empty-SNI #7280 защищён)." if gfw_warn else "serverNames без пустых строк (#7280 OK), xver корректен."),
+                    "Уберите '' из serverNames и проверьте xver" if ap_bad else ("Установите minClientVer = '0.0.0' в realitySettings (совместимость Xray v26.7.28 и Mihomo)" if gfw_warn else ""),
                     pub_title="Аудит REALITY (Aparecium #7280 и xver)"))
             cn.close()
         except Exception as e:
@@ -10052,7 +11172,7 @@ def run_local_checks(cfg: Cfg) -> List[Check]:
         for req in ("proxy_http_version 2;", "proxy_request_buffering off;", "proxy_buffering off;"):
             if req not in m1: ng_err.append(f"нет {req}")
     xb = "/usr/local/x-ui/bin/xray" if os.path.exists("/usr/local/x-ui/bin/xray") else "/usr/local/x-ui/bin/xray-linux-amd64"
-    rc_xt, _, e_xt = cmd([xb, "-test", "-config", "/usr/local/x-ui/bin/config.json"], 6) if os.path.exists(xb) else (-1, "", "нет xray")
+    rc_xt, _, e_xt = cmd([xb, "-test", "-config", "/usr/local/x-ui/bin/config.json"], 6, env={**os.environ, "XRAY_LOCATION_ASSET": "/usr/local/x-ui/bin"}) if os.path.exists(xb) else (-1, "", "нет xray")
     geo_ok = os.path.exists("/usr/local/x-ui/bin/geoip.dat") and os.path.exists("/usr/local/x-ui/bin/geosite.dat")
     items.append(Check("L1-03", "L1. Стек Nginx + Xray v26.7.28", "Nginx H2 Proxy, xray -test и геобазы", "HIGH",
         "FAIL" if (ng_err or rc_xt != 0) else "PASS",
@@ -10068,7 +11188,7 @@ def run_local_checks(cfg: Cfg) -> List[Check]:
             ng_patched = True
     sctp_loaded = "sctp" in (open("/proc/modules", errors="ignore").read() if os.path.exists("/proc/modules") else "")
     modprobe_txt = "".join(open(f, errors="ignore").read() for f in glob.glob("/etc/modprobe.d/*.conf") if os.path.isfile(f))
-    sctp_blocked = bool(re.search(r"install\s+sctp\s+/bin/(false|true)|blacklist\s+sctp", modprobe_txt))
+    sctp_blocked = bool(re.search(r"^[ \t]*install\s+sctp\s+/bin/(false|true)|^[ \t]*blacklist\s+sctp", modprobe_txt, re.M))
     items.append(Check("L1-05", "L1. Стек Nginx + Xray v26.7.28", "Защита от NGINX2Root (18.11.2026) и модуля ядра sctp", "CRITICAL" if not ng_patched else "MEDIUM",
         "FAIL" if (not ng_patched or sctp_loaded) else ("WARN" if not sctp_blocked else "PASS"),
         f"nginx={ng_ver_str} ({'OK (NGINX2Root patched)' if ng_patched else 'УЯЗВИМ к NGINX2Root!'}), sctp_loaded={sctp_loaded}, sctp_blacklisted={sctp_blocked}",
@@ -10206,6 +11326,9 @@ def run_local_checks(cfg: Cfg) -> List[Check]:
 
     zl_err: List[str] = []; zl_info: List[str] = []
     if not os.path.exists("/etc/systemd/journald.conf.d/00-volatile.conf") or os.path.isdir("/var/log/journal"): zl_err.append("journald на диске")
+    if cmd(["systemctl", "is-active", "--quiet", "rsyslog"], 3)[0] == 0: zl_err.append("rsyslog активен на диске")
+    disk_sys_logs = [os.path.basename(lp) for lp in ("/var/log/auth.log", "/var/log/syslog", "/var/log/kern.log", "/var/log/daemon.log") if os.path.isfile(lp) and os.path.getsize(lp) > 0]
+    if disk_sys_logs: zl_err.append(f"непустые системные логи на диске: {disk_sys_logs}")
     if os.path.exists("/etc/nginx/nginx.conf") and "access_log off;" not in open("/etc/nginx/nginx.conf", errors="ignore").read(): zl_err.append("nginx access_log")
     disk_agh_files = glob.glob("/opt/AdGuardHome/data/querylog.json*") + glob.glob("/opt/AdGuardHome/data/stats.db*")
     if disk_agh_files: zl_err.append(f"файлы на диске: {[os.path.basename(x) for x in disk_agh_files]}")
@@ -10231,7 +11354,7 @@ def run_local_checks(cfg: Cfg) -> List[Check]:
     bad_p = [f"{fp}={oct(stat.S_IMODE(os.stat(os.path.realpath(fp)).st_mode))}" for fp in (
         "/root/vpn_credentials.txt", "/root/amneziawg-client.conf", "/etc/myprivatecloud/sso.key",
         "/etc/myprivatecloud/config.env", "/etc/myprivatecloud/config.json", "/opt/AdGuardHome/AdGuardHome.yaml",
-        "/etc/amnezia/amneziawg/awg0.conf", "/etc/amnezia/amneziawg/clients.json", "/etc/x-ui/x-ui.db"
+        "/etc/amnezia/amneziawg/awg0.conf", "/etc/amnezia/amneziawg/clients.json", "/etc/x-ui/x-ui.db", "/swapfile"
     ) if os.path.exists(fp) and stat.S_IMODE(os.stat(os.path.realpath(fp)).st_mode) > 0o600]
     items.append(Check("L4-02", "L4. Политика Zero-Log & FHS", "Права доступа секретов (<=0600)", "HIGH", "FAIL" if bad_p else "PASS",
         f"Избыточные права: {bad_p}" if bad_p else "Все БД, ключи и конфиги защищены маской <= 0600.",
@@ -10324,8 +11447,9 @@ def main() -> int:
         (pub_txt_p, "\n".join(pub_lines) + "\n"),
         (pub_json_p, json.dumps({"summary": {"total": tot, "pass": ps, "warn": wr, "fail": fl, "score": sc}, "items": pub_json_items}, indent=2, ensure_ascii=False)),
     ):
-        open(path + ".tmp", "w", encoding="utf-8").write(content)
-        os.replace(path + ".tmp", path); os.chmod(path, 0o600)
+        with os.fdopen(os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as fw:
+            fw.write(content)
+        os.replace(path + ".tmp", path)
 
     print(f"{C}{'='*78}{N}")
     print(f"  ИТОГ: {G}PASS={ps}{N} | {Y}WARN={wr}{N} | {R}FAIL={fl}{N} | Индекс стойкости: {B}{sc}%{N}")
