@@ -1,13 +1,13 @@
-# Hardened Master Engine v3.9 (MyPrivateCloud Ultra)
+# Hardened Master Engine v4.0 (MyPrivateCloud Ultra)
 
-[![Platform: Ubuntu 22.04+ | Debian 12+](https://img.shields.io/badge/Platform-Ubuntu%2022.04%2B%20%7C%20Debian%2012%2B-orange.svg)](#)
+[![Platform: Ubuntu 22.04+ | Debian 12+ / 13+](https://img.shields.io/badge/Platform-Ubuntu%2022.04%2B%20%7C%20Debian%2012%2B%20%2F%2013%2B-orange.svg)](#)
 [![Xray-core: v26.7.28 Pinned](https://img.shields.io/badge/Xray--core-v26.7.28%20Pinned-blue.svg)](#)
 [![Crypto: ML--KEM--768](https://img.shields.io/badge/Crypto-ML--KEM--768%20(FIPS%20203)-success.svg)](#)
 [![Transport: H2 xHTTP + Vision](https://img.shields.io/badge/Transport-H2%20xHTTP%20%2B%20Vision-purple.svg)](#)
 [![VPN: Kernel AmneziaWG](https://img.shields.io/badge/VPN-Kernel%20AmneziaWG%20(DKMS)-red.svg)](#)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](#)
 
-Автоматизированный стек развёртывания узла проксирования и сетевой маскировки на базе Ubuntu 22.04+ / Debian 12+: тюнинг ядра (TCP BBR + FQ), Nginx Mainline L4/L7, 3X-UI + Xray Core `v26.7.28`, VLESS xHTTP (HTTP/2 Stream-One + ML-KEM-768 + `xtls-rprx-vision`), VLESS REALITY (Steal-Oneself и Classic External), Hysteria 2 (QUIC), нативный сервер AmneziaWG в ядре Linux (`awg0`, поддержка ядер 7.0+), AmneziaWG v3.2 (3X-UI), приватный AdGuard Home DoH, изоляция UFW с идемпотентным NAT/MSS Clamping, изолированный SSO-шлюз My Private Cloud (`Decoy Shield v3.18`) и опциональный DPI/TSPU-аудитор.
+Автоматизированный стек развёртывания узла проксирования и сетевой маскировки на базе Ubuntu 22.04+ / Debian 12+ / 13+ (включая облачные ядра `-cloud-amd64` / `-cloud-arm64`): ранняя настройка Swap/ZRAM, тюнинг ядра (TCP BBR + FQ + блокировка `sctp`), Nginx Mainline L4/L7 (с поддержкой `X25519MLKEM768` и `proxy_http_version 2`), 3X-UI + Xray Core `v26.7.28`, VLESS xHTTP (HTTP/2 Stream-One + ML-KEM-768 + `xtls-rprx-vision`), VLESS REALITY (Steal-Oneself и Classic External), Hysteria 2 (QUIC), нативный сервер AmneziaWG в ядре Linux (`awg0`, поддержка ядер 6.12+/7.0+), AmneziaWG v3.2 (3X-UI), приватный AdGuard Home DoH, изоляция UFW (IPv4/IPv6) с идемпотентным NAT/MSS Clamping, изолированный SSO-шлюз My Private Cloud (`Decoy Shield v3.18`) и опциональный DPI/TSPU-аудитор.
 
 ---
 
@@ -19,7 +19,7 @@
 4. [Протоколы туннелирования и маскировки](#4-протоколы-туннелирования-и-маскировки)
 5. [Маршрутизация, NAT, MSS Clamping и UFW](#5-маршрутизация-nat-mss-clamping-и-ufw)
 6. [Веб-маскировка и SSO-шлюз](#6-веб-маскировка-и-sso-шлюз)
-7. [Системные требования и квотирование (Hardware Tiering)](#7-системные-требования-и-квотирование-hardware-tiering)
+7. [Системные требования, Swap/ZRAM и квотирование (Hardware Tiering)](#7-системные-требования-swapzram-и-квотирование-hardware-tiering)
 8. [Установка и параметры мастера](#8-установка-и-параметры-мастера)
 9. [Приватный DoH AdGuard Home](#9-приватный-doh-adguard-home)
 10. [Клиентские подписки и настройка роутеров (OpenWrt / Keenetic)](#10-клиентские-подписки-и-настройка-роутеров-openwrt--keenetic)
@@ -53,7 +53,7 @@
 ```mermaid
 flowchart TD
     ClientTCP["Входящий TCP трафик"] -->|80 / 443 tcp| NginxL4["Nginx L4 Stream (:443 reuseport)"]
-    ClientUDP["Входящий UDP трафик"] -->|40443 / 41443 / 42443 udp| UFW["UFW + HARDENED_NAT / HARDENED_MSS"]
+    ClientUDP["Входящий UDP трафик"] -->|40443 / 41443 / 42443 udp| UFW["UFW (v4/v6) + HARDENED_NAT / HARDENED_MSS"]
 
     subgraph TCP_Plane ["Контур L4 / L7 (TCP)"]
         P80["Порт :80"] -->|ACME HTTP-01| Webroot["/.well-known/acme-challenge/"]
@@ -69,13 +69,13 @@ flowchart TD
         XrayClassic -->|"Прямой Fallback"| ExtTarget["Внешний SNI :443"]
 
         HttpSock -->|"Без SNI / IP / Чужой SNI"| ZeroSNI["ssl_reject_handshake on"]
-        HttpSock -->|"TLS 1.2/1.3 + HTTP/2"| NginxL7["Nginx L7 Reverse Proxy"]
+        HttpSock -->|"TLS 1.2/1.3 (X25519MLKEM768) + H2"| NginxL7["Nginx L7 Reverse Proxy"]
 
         NginxL7 -->|"URI: /"| Decoy["Decoy Shield v3.18 (/var/www/html)"]
         NginxL7 -->|"URI: /api/v1/myprivatecloud/"| Core["MyPrivateCloud Core :20443"]
         NginxL7 -->|"URI: /my-3x-panel/"| PanelUI["3X-UI Panel :10443"]
         NginxL7 -->|"URI: /my-post-key/"| SubSrv["3X-UI Subscriptions :55443"]
-        NginxL7 -->|"URI: /Stream-One-Path/ (POST only)"| Xhttp["Xray VLESS xHTTP :50443"]
+        NginxL7 -->|"URI: /Stream-One-Path/ (POST only)"| Xhttp["Xray VLESS xHTTP :50443 (keepalive 32)"]
         NginxL7 -->|"SNI: dns.* (/dns-query/ClientID)"| AGH["AdGuard Home :3000 / :53"]
     end
 
@@ -101,7 +101,7 @@ flowchart TD
 | **MyPrivateCloud Core** | `127.0.0.1:20443` | Loopback | FastAPI/Uvicorn SSO-шлюз, аутентификация и управление пирами `awg0` |
 | **3X-UI Web Panel** | `127.0.0.1:10443` | Loopback | Веб-панель 3X-UI (доступ строго через Nginx) |
 | **3X-UI Subscriptions** | `127.0.0.1:55443` | Loopback | Выдача Base64 / JSON / Clash подписок |
-| **VLESS xHTTP** | `127.0.0.1:50443` | Loopback | Stream-One H2, ML-KEM-768, `xtls-rprx-vision` |
+| **VLESS xHTTP** | `127.0.0.1:50443` | Loopback | Stream-One H2 (`keepalive 32`), ML-KEM-768, `xtls-rprx-vision` |
 | **VLESS Steal REALITY** | `127.0.0.1:45443` | Loopback | Steal-Oneself REALITY (поддомен `cdn.*`) |
 | **VLESS Classic REALITY** | `127.0.0.1:46443` | Loopback | Classic REALITY (внешний SNI, опционально) |
 | **Xray API / Metrics** | `127.0.0.1:62789` / `:11111` | Loopback | Служебный туннель API и метрики Xray |
@@ -116,39 +116,44 @@ flowchart TD
 ## 3. Режимы развёртывания и Safe Migration
 
 ### Режим 1: Clean Install (`INSTALL_MODE="1"`)
-Полная очистка таблиц `clients`, `inbounds`, `hosts`, `client_inbounds`, `client_traffics` (при наличии старой БД), генерация новых ключей, создание инбаундов и тестовых профилей (`Test` для Xray/Hysteria 2 и `AWG-v3-Client` для 3X-UI AWG v3.2).
+Сброс унаследованных переменных `config.env`, полная очистка таблиц `clients`, `inbounds`, `hosts`, `client_inbounds`, `client_traffics` (при наличии старой БД), запрос на пересоздание/сброс конфигов AdGuard Home и `awg0`, генерация новых ключей, создание инбаундов и тестовых профилей (`Test` для Xray/Hysteria 2 и `AWG-v3-Client` для 3X-UI AWG v3.2).
 
 ### Режим 2: Safe Migration (`INSTALL_MODE="2"`)
-Активируется при наличии `/etc/x-ui/x-ui.db` (или альтернативных путей БД) после создания полного резервного архива `/root/backup_before_migration_*.tar.gz` и `PRAGMA wal_checkpoint(FULL)`:
+Активируется при наличии `/etc/x-ui/x-ui.db` (или альтернативных путей БД) после `PRAGMA wal_checkpoint(FULL)`, остановки `x-ui` на время архивации и создания полного резервного снимка `/root/backup_before_migration_*.tar.gz`:
 1. **Сохранение клиентских данных:** UUID, пароли, токены `subId`, квоты, статистика и пользовательские `remark` сохраняются.
-2. **Опциональное обновление ПО:**
+2. **Опциональное обновление ПО и контроль Supply Chain:**
    * Обновление бинарного файла `/usr/local/x-ui/x-ui` без модификации `x-ui.db`;
    * Сохранение действующей версии Xray, если она новее закреплённой `v26.7.28`;
-   * Автоматическая догрузка отсутствующих пользовательских геобаз (`ext:geosite_RU.dat`, `ext:geoip_RU.dat`), если они присутствуют в `xrayTemplateConfig`.
+   * Верификация SHA-256 при скачивании Xray-core (`.dgst`), AdGuard Home (`checksums.txt`) и геобаз `ext:geosite_RU.dat` / `ext:geoip_RU.dat` (`.sha256sum`), а также синтаксическая валидация загружаемых установщиков (`3x-ui`, `acme.sh`) перед исполнением.
 3. **Реконсиляция схемы (Dual-Sync):**
    * Приведение `hosts.alpn` к валидным JSON-массивам (`["h2"]`, `["h3"]`, `[]`) и `externalProxy.alpn` / `pinnedPeerCertSha256` к массивам;
    * Замена пустого `settings.encryption` на `"none"`;
-   * Выбор политики `flow` для существующих клиентов xHTTP (`keep` / `xtls-rprx-vision` / очистка);
+   * Автоматическое отключение (`enable=0`) инбаундов в `x-ui.db`, если пользователь деактивировал соответствующий протокол при миграции (исключает `ICMP_UNREACH` на закрытых портах UFW);
+   * Обновление `serverNames`, `externalProxy` и `hosts` при добавлении доменов или смене `PRIMARY_DOMAIN`; сохранение существующего `hosts.path` при `ENABLE_XHTTP=0`;
+   * Выбор политики `flow` для существующих клиентов xHTTP (по умолчанию принудительно `xtls-rprx-vision` при включённом `ML-KEM-768`, либо сохранение/очистка);
    * Опциональная привязка активных клиентов к новым инбаундам (иначе привязывается только `Test`);
    * Синхронизация пиров и уникальных IP `10.8.1.x/32` в `in-awg-v3`;
-   * Обновление `masquerade.url` Hysteria 2 на `http://127.0.0.1:8088` и удаление устаревшего `testseed` из REALITY.
+   * Обновление `masquerade.url` Hysteria 2 на `http://127.0.0.1:8088` и удаление устаревшего `testseed` из REALITY;
+   * Атомарный откат правил `10.9.0.0/24` / `10.8.1.0/24` / `in-awg-v3` в `x-ui.db` и `AdGuardHome.yaml` при провале инициализации AWG.
 
 ---
 
 ## 4. Протоколы туннелирования и маскировки
 
 * **VLESS xHTTP (Native H2 Stream-One + ML-KEM-768 + `xtls-rprx-vision`):**
-  * Nginx принимает HTTP/2 (`http2 on;`), пропускает только метод `POST` (иные методы получают `404`), отключает буферизацию (`proxy_request_buffering off; proxy_buffering off;`) и проксирует поток на сокет Xray через `proxy_http_version 2;`.
-  * Постквантовая ключевая пара (`decryption` на сервере, `encryption` на клиенте) генерируется встроенной командой `$XRAY_BIN vlessenc` (ML-KEM-768 / FIPS 203).
+  * Nginx принимает HTTP/2 (`http2 on;`), пропускает только метод `POST` (иные методы получают `404`), отключает буферизацию (`proxy_request_buffering off; proxy_buffering off;`), использует пул `keepalive 32;` на upstream `xray_xhttp_stream` и проксирует поток на сокет Xray через `proxy_http_version 2;`.
+  * Постквантовая ключевая пара (`decryption` на сервере, `encryption` на клиенте) генерируется встроенной командой `$XRAY_BIN vlessenc` (ML-KEM-768 / FIPS 203) с детерминированным выбором режима `.native.`.
   * Паддинг: длина `120-1120` байт, режим `xPaddingObfsMode: true`, размещение `header` (`X-Amz-Meta-Trace`, метод `tokenish`).
   * Мультиплексирование `xmux`: `maxConnections: "1-3"`, `hKeepAlivePeriod: 3000`.
   * Клиентский экспорт `externalProxy`: `forceTls: "tls"`, `alpn: ["h2"]`, `fingerprint: "firefox"`.
 * **VLESS Steal-Oneself REALITY (`127.0.0.1:45443`):** маскировка под собственный поддомен (`cdn.yourdomain.online`) с fallback через PROXY v1 (`xver: 1`) на `127.0.0.1:9443`.
-* **VLESS Classic REALITY (`127.0.0.1:46443`, опционально):** маскировка под внешние домены (`gateway.icloud.com`, `swdist.apple.com`, `dl.google.com`, `www.samsung.com`, `www.microsoft.com`) с автовыбором по минимальному RTT.
-* **Hysteria 2 (`40443/udp`):** QUIC-транспорт, TLS 1.3 (`h3`), `udpIdleTimeout: 60`, `masquerade` на `http://127.0.0.1:8088`.
+* **VLESS Classic REALITY (`127.0.0.1:46443`, опционально):** маскировка под внешние домены (`gateway.icloud.com`, `swdist.apple.com`, `dl.google.com`, `www.samsung.com`, `www.microsoft.com`) с автовыбором по минимальному RTT (при миграции параметры подхватываются из `x-ui.db`).
+* **Hysteria 2 (`40443/udp`):** QUIC-транспорт, TLS 1.3 (`h3`), `udpIdleTimeout: 60`, `masquerade` на `http://127.0.0.1:8088`. Хуки продления SSL (`certbot` и `acme.sh`) автоматически выполняют `systemctl try-restart x-ui`, чтобы Hysteria 2 всегда работала со свежим сертификатом.
 * **Kernel AmneziaWG (`awg0`, `41443/udp`) и 3X-UI AWG v3.2 (`42443/udp`):**
   * Параметры: `MTU = 1360`, `Jc = 4`, `Jmin = 40`, `Jmax = 70`, `S1 = 72`, `S2 = 56`, `S3 = 32`, `S4 = 16`, уникальные скаляры `H1..H4` в диапазоне `100000000–2099999999` (исключены коллизии `S1 + 56 == S2` и `S3 == S2 + 28`).
-  * Для ядер Linux 7.0+ применяется патч совместимости `udp_tunnel_sock` / `udp_tunnel_sock_release` (PR #265) в `compat/compat.h`.
+  * Для ядер Linux 6.12+ / 7.0+ применяется сигнатурный патч совместимости `udp_tunnel_sock` / `udp_tunnel_sock_release` (PR #265) в `compat/compat.h`; перед сборкой из исходников очищаются конфликтные версии DKMS и подбираются корректные заголовки (включая `linux-headers-cloud-amd64` / `linux-headers-cloud-arm64` на Debian).
+  * На Debian (где не используется Ubuntu PPA) `amneziawg-tools` собирается и устанавливается в системные пути (`/usr/bin/awg`, `/usr/bin/awg-quick`, `/usr/lib/systemd/system/awg-quick@.service` с `WITH_WGQUICK=yes WITH_SYSTEMDUNITS=yes RUNSTATEDIR=/run`), удаляя затеняющие копии из `/usr/local/bin/`.
+  * При неуспешном старте `awg-quick@awg0` выполняется полный откат: конфиги `awg0.conf` / `clients.json` / `amneziawg-client.conf` переводятся в `*.failed.bak` (`0600`), удаляется `modules-load.d/amneziawg.conf` и откатываются правила `10.9.0.1` / `10.9.0.0/24` в `AdGuardHome.yaml` и `x-ui.db`.
   * Инбаунд `in-awg-v3` помечен `exclude_from_sub = 1`, поэтому `vpn://`-ссылки не добавляются в Xray-подписки и выдаются отдельно через `.conf`/QR для клиента `AWG-v3-Client`.
 
 ---
@@ -156,19 +161,26 @@ flowchart TD
 ## 5. Маршрутизация, NAT, MSS Clamping и UFW
 
 ### Определение WAN-интерфейса (Universal WAN Engine Tier 1–4)
-1. Запрос маршрута ядра `ip -4 route get` до `1.1.1.1`, `8.8.8.8`, `77.88.8.8`, `9.9.9.9`.
-2. Чтение маршрута по умолчанию (`ip -4 route show default`).
+1. Запрос маршрута ядра `ip -4 route get` до `1.1.1.1`, `8.8.8.8`, `77.88.8.8`, `9.9.9.9` с отбрасыванием виртуальных и туннельных интерфейсов (`is_phys_wan_cand`).
+2. Чтение маршрута по умолчанию (`ip -4 route show default`) с тем же фильтром физических интерфейсов.
 3. Поиск активного физического интерфейса в `/sys/class/net/*` (исключая `lo`, `docker*`, `veth*`, `br-*`, `virbr*`, `tun*`, `tap*`, `wg*`, `awg*`, `tailscale*`, `zt*`, `dummy*`).
 4. Резервное значение `eth0`.
+
+### Внутренняя маршрутизация Xray (`xrayTemplateConfig`)
+* Для исходящего трафика клиентских туннелей AWG в `routing.rules` используется фильтр **`"source": ["10.8.1.0/24", "10.9.0.0/24"]`** (вместо `"ip"`), что запрещает клиентам VLESS/Hysteria 2 прямой доступ в туннельные подсети и к локальным сервисам `10.9.0.1`.
+* Исходящий `direct` принудительно зафиксирован в IPv4 (`settings.domainStrategy: "UseIPv4"`, `sockopt.domainStrategy: "ForceIPv4"`).
 
 ### Фильтрация трафика, NAT и MSS
 * **UFW (`default deny incoming`, `DEFAULT_FORWARD_POLICY="ACCEPT"`):**
   * Разрешаются только `TARGET_SSH_PORT/tcp`, `80/tcp`, `443/tcp`, выбранные активные UDP-порты и DNS `53/tcp|udp` строго на интерфейсе `awg0` к `10.9.0.1`.
-  * Перед применением правил неактуальные управляемые правила UFW удаляются во избежание ответов `ICMP Port Unreachable` на закрытых сервисах.
-* **`/etc/ufw/before.rules` (`*filter`):** сброс `INVALID`-состояний (`--ctstate INVALID -j DROP`), аномальных TCP-флагов и разрешение форвардинга для `10.9.0.0/24` и `10.8.1.0/24`.
-* **Идемпотентный NAT и TCP MSS Clamping (`/usr/local/bin/apply-mss-clamp.sh`, сервис `network-mss-clamp.service`):**
+  * `EOF_UFW_PRUNE` автоматически удаляет неактуальные управляемые и осиротевшие правила UFW на внутренних/отключённых портах во избежание ответов `ICMP Port Unreachable`.
+* **`/etc/ufw/before.rules` и `/etc/ufw/before6.rules` (`*filter`):**
+  * Сброс `INVALID`-состояний (`--ctstate INVALID -j DROP`) и аномальных TCP-флагов как для IPv4, так и для IPv6 (если IPv6 включён).
+  * Правила форвардинга для `10.9.0.0/24` и `10.8.1.0/24` жёстко привязаны к внешнему интерфейсу (`-o $DEFAULT_IF`), исключая межтуннельный транзит `awg0 <-> awg-v3`.
+* **Идемпотентный NAT и TCP MSS Clamping (`/usr/local/bin/apply-mss-clamp.sh`, `network-mss-clamp.service`):**
   * Цепочка `HARDENED_NAT` (`nat/POSTROUTING`): `MASQUERADE` для `10.9.0.0/24` и `10.8.1.0/24` на `DEFAULT_IF`.
   * Цепочка `HARDENED_MSS` (`mangle/FORWARD`): принудительный `--set-mss 1320` + `RETURN` для трафика `10.9.0.0/24` и `10.8.1.0/24`, далее `--clamp-mss-to-pmtu` для остального форвардинга.
+  * Drop-in `/etc/systemd/system/ufw.service.d/99-mss-clamp.conf` (`ExecStartPost`) гарантирует повторное применение цепочек при перезапуске или `reload` UFW.
 
 ---
 
@@ -176,28 +188,38 @@ flowchart TD
 
 * **Статический сайт-декой (`/var/www/html`, Decoy Shield v3.18):**
   * Локализация зависит от выбранного профиля (`ru` при `GEO_PROFILE=1`, `en` при `GEO_PROFILE=2`).
-  * Строгая политика безопасности: CSP без `'unsafe-inline'` и `'unsafe-eval'`, `X-Frame-Options: DENY`, `HSTS preload`, запрет внешних CDN и шрифтов.
-  * Для домена Steal-REALITY развёрнут отдельный каталог `/var/www/steal` с собственным `steal.css` и индивидуально сгенерированным `favicon.svg`.
+  * Строгая политика безопасности: CSP без `'unsafe-inline'` и `'unsafe-eval'`, `X-Frame-Options: DENY`, `HSTS preload`, запрет внешних CDN и шрифтов; правила `$badbot` в `nginx.conf` привязаны к началу строки `~^[01]:[01]:` с экранированием метасимволов пути; при открытии OpenSSL 3.5+ включается `ssl_ecdh_curve X25519MLKEM768:X25519:prime256v1;`.
+  * Соответствие WCAG 2.2: модальные окна и уведомления снабжены `role="dialog"`, `aria-modal="true"`, `aria-labelledby`, `role="status"`, `aria-live="polite"`, корректными `type="button"` и `:focus-visible`; закрытие хаба не вызывает `location.reload()` и не ломает состояние `#authModal`.
+  * Для домена Steal-REALITY развёрнут отдельный каталог `/var/www/steal` с собственным `steal.css` и индивидуально сгенерированным `favicon.svg` (исключена корреляция фавиконов по MMH3/SHA-256).
 * **Демон `myprivatecloud-core` (`127.0.0.1:20443`):**
-  * Запускается в изолированном виртуальном окружении `/opt/myprivatecloud/venv` (FastAPI/Uvicorn, 1 воркер, `--no-access-log`).
-  * Авторизация по кнопке **«Авторизация» / «Authorization»** проверяет учётные данные 3X-UI (`bcrypt` / `sha256` с `hmac.compare_digest`; при включённой 2FA в 3X-UI вход через SSO отклоняется кодом `403`).
-  * При входе выдаётся подписанный HMAC-SHA256 токен, устанавливаются cookie-сессии для 3X-UI (с обработкой CSRF) и открывается интерфейс модулей: ссылка на 3X-UI, управление пирами `awg0` (добавление, QR, `.conf`, удаление) и переход в AdGuard Home через SSO-cookie `agh_sso_token` / `agh_session`.
+  * Запускается в изолированном виртуальном окружении `/opt/myprivatecloud/venv` с зафиксированными версиями пакетов (`fastapi==0.115.6`, `uvicorn==0.34.0`, `pydantic==2.10.4`, `bcrypt==4.2.1`, 1 воркер, `--no-access-log`).
+  * Усиленный `systemd` sandbox: `ProtectProc=invisible`, `ProcSubset=pid`, `IPAddressDeny=any`, `IPAddressAllow=localhost`, `SystemCallFilter=@system-service`, `CapabilityBoundingSet=CAP_NET_ADMIN` (без лишних `CAP_DAC_OVERRIDE`), `/usr/local/x-ui/bin`, `/etc/nginx/conf.d` и `/opt/AdGuardHome` смонтированы как `ReadOnlyPaths`.
+  * Авторизация по кнопке **«Авторизация» / «Authorization»** проверяет учётные данные 3X-UI (`bcrypt` / `sha256` с выравниванием времени ответа через фиктивную проверку `bcrypt` и встроенным rate-limit 10 ошибок / 60с; при включённой 2FA в 3X-UI вход отклоняется с `403`).
+  * Выдаётся подписанный HMAC-SHA256 токен с поддержкой досрочного отзыва (`/api/v1/myprivatecloud/logout`), устанавливаются cookie-сессии для 3X-UI (с обработкой CSRF и пробросом `User-Agent`/`X-Real-IP`/`X-Forwarded-For`), а переход в AdGuard Home выполняет очищающий `302`-редирект на `/` после выдачи HttpOnly cookie `agh_sso_token` и `agh_session`.
+  * Управление пирами `awg0` (добавление с проверкой дубликатов/лимита имени и авто-откатом `awg set ... remove` при ошибке записи, QR-код с таймаутом `5s` и SVG-фоллбэком, скачивание `.conf` строго по параметрам фактического `awg0.conf`).
 
 ---
 
-## 7. Системные требования и квотирование (Hardware Tiering)
+## 7. Системные требования, Swap/ZRAM и квотирование (Hardware Tiering)
 
-Скрипт рассчитывает квоты оперативной памяти и лимиты `systemd` по объёму RAM хоста:
+### Подсистема памяти (Swap / ZRAM)
+Перед обновлением ОС и сборкой модулей ядра мастер проверяет объём ОЗУ и активный swap:
+* При **RAM `< 2500 МБ`**: рекомендуется подключение дискового `/swapfile` (`2048 MB` при свободном месте `>= 6144 МБ` или `1024 MB` при `>= 3584 МБ`, `vm.swappiness=10`, поддержка ext4/xfs/btrfs) для защиты `apt`/`DKMS` от OOM.
+* При **RAM `>= 2500 МБ`**: рекомендуется нативный сжатый **ZRAM** (`/dev/zram0`, алгоритм `zstd`, объём 50% RAM до `4096 MB`, `priority=100`, `vm.swappiness=100`, `vm.page-cluster=0`, юнит `zram-swap.service`).
+* В контейнерах (`lxc`, `openvz`, `docker`) настройка swap пропускается автоматически.
 
-| Профиль | RAM сервера | Xray `GOMEMLIMIT` (`GOGC`) | Xray cgroups `MemoryHigh / Max` | AGH `GOMEMLIMIT` | AGH `MemoryHigh / Max` (`tmpfs`) | FastAPI `MemoryHigh / Max` |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Low-Memory** | `< 1500 МБ` | `90MiB` (`50`) | `110M / 140M` | `210MiB` | `260M / 340M` (`24M`) | `90M / 150M` |
-| **Standard** | `1500–3500 МБ` | `350MiB` (`80`) | `450M / 600M` | `320MiB` | `380M / 512M` (`48M`) | `120M / 180M` |
-| **High-Load** | `3500–7500 МБ` | `1024MiB` (`100`) | `1400M / 1800M` | `512MiB` | `650M / 850M` (`64M`) | `150M / 250M` |
-| **Enterprise** | `>= 7500 МБ` | `2048MiB` (`100`) | `2800M / 3500M` | `768MiB` | `1024M / 1280M` (`64M`) | `180M / 280M` |
+### Адаптивное квотирование по RAM хоста
 
-* **Тюнинг ядра (`/etc/sysctl.d/99-hardened-network.conf`):** `tcp_congestion_control = bbr`, `default_qdisc = fq`, `rmem_max = 67108864`, `wmem_max = 67108864`, `somaxconn = 65535`, `nf_conntrack_max = 524288`, `tcp_fastopen = 3`, `tcp_mtu_probing = 1`, `rp_filter = 2`. Для систем с `> 1` vCPU настраивается RPS/RFS/XPS (`network-rps.service`).
-* **Политика Zero-Log:** `systemd-journald` переведён в `Storage=volatile` (16 МБ в RAM), в Nginx отключён `access_log`, в Xray установлено `access: "none"`, `loglevel: "warning"`. Все юниты изолированы (`ProtectSystem=strict`, `NoNewPrivileges=true`, `LimitNOFILE=1048576`, `LimitNPROC=512`).
+| Профиль | RAM сервера | `nf_conntrack_max` | Xray `GOMEMLIMIT` (`GOGC`) | Xray `MemoryHigh / Max` | AGH `GOMEMLIMIT` | AGH `MemoryHigh / Max` (`tmpfs`) | FastAPI `MemoryHigh / Max` |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **Low-Memory** | `< 1500 МБ` | `131072` | `90MiB` (`50`) | `110M / 140M` | `210MiB` | `260M / 340M` (`24M`) | `90M / 150M` |
+| **Standard** | `1500–3499 МБ` | `262144` | `350MiB` (`80`) | `450M / 600M` | `320MiB` | `380M / 512M` (`48M`) | `120M / 180M` |
+| **High-Load** | `3500–7499 МБ` | `524288` | `1024MiB` (`100`) | `1400M / 1800M` | `512MiB` | `650M / 850M` (`64M`) | `150M / 250M` |
+| **Enterprise** | `>= 7500 МБ` | `524288` | `2048MiB` (`100`) | `2800M / 3500M` | `768MiB` | `1024M / 1280M` (`64M`) | `180M / 280M` |
+
+* **Тюнинг ядра (`/etc/sysctl.d/99-hardened-network.conf`):** `tcp_congestion_control = bbr`, `default_qdisc = fq`, `rmem_max = 67108864`, `wmem_max = 67108864`, `somaxconn = 65535`, `tcp_fastopen = 3`, `tcp_mtu_probing = 1`, `rp_filter = 2`. Модуль `sctp` блокируется в `/etc/modprobe.d/99-disable-sctp.conf`. Для KVM/Bare-Metal с `> 1` vCPU настраивается RPS/RFS/XPS (`network-rps.service`).
+* **Политика Zero-Log:** `systemd-journald` переведён в `Storage=volatile` (16 МБ в RAM), служба `rsyslog.service` остановлена, отключена и замаскирована (старые `/var/log/auth.log*`, `/var/log/syslog*`, `/var/log/kern.log*`, `/var/log/daemon.log*` удаляются), в Nginx отключён `access_log`, в Xray установлено `access: "none"`, `loglevel: "warning"`. Все юниты изолированы (`ProtectSystem=strict`, `PrivateTmp=true`, `NoNewPrivileges=true`, `LimitNOFILE=1048576`, `LimitNPROC=512`).
+* **Харденинг SSH:** приоритетный файл `/etc/ssh/sshd_config.d/00-00-hardening.conf` (опережает `00-cloud-init.conf` и `50-cloud-init.conf`), проверка вставляемых публичных ключей через `ssh-keygen -l -f -`, явное сохранение парольного входа при отказе пользователя от `PasswordAuthentication no` и полный откат `sshd_config`/`sshd_config.d` при ошибке `sshd -t`.
 
 ---
 
@@ -217,20 +239,22 @@ bash <(curl -fsSL https://raw.githubusercontent.com/Itman75/Nginx-L4-Stream-Rout
 | Параметр | Значение по умолчанию | Описание |
 | :--- | :--- | :--- |
 | **Режим установки** | `1` или `2` (при наличии БД) | `1` — чистая установка, `2` — Safe Migration с сохранением клиентов |
+| **Swap / ZRAM** | Авто по объёму RAM | Дисковый `/swapfile` (`<= 2 ГБ` RAM) или нативный ZRAM `zstd` (`> 2 ГБ` RAM) |
 | **Сетевой профиль** | Автодетект по IP (`1` RU / `2` World) | DNS-серверы (Яндекс vs Cloudflare), зеркала GitHub, язык декоя |
-| **Предварительное обновление** | `1` (голый) / `2` (боевой) / `3` | `full-upgrade` или безопасный `upgrade --with-new-pkgs` + DKMS-аудит |
+| **Предварительное обновление** | `1` (голый) / `2` (боевой) / `3` | `full-upgrade` или безопасный `upgrade --with-new-pkgs` + DKMS/systemd-аудит |
 | **Набор утилит** | `1` (базовый) / `2` (+ DKMS) / `3` | `curl`, `jq`, `sqlite3`, `shellcheck`, `tcpdump`, `iperf3` (+ `dkms`, `git`, `build-essential`) |
 | **Основной домен (`PRIMARY_DOMAIN`)** | — | FQDN для L7 Nginx, панели 3X-UI, подписок и xHTTP (нельзя использовать для Steal) |
-| **Порт и путь 3X-UI** | `10443`, `/my-3x-panel/` | Локальный порт и URI веб-панели |
+| **Порт и путь 3X-UI** | `10443`, `/my-3x-panel/` | Локальный порт (`1024–65535`) и URI веб-панели (без `.` и вложенности с подписками) |
 | **Порт и путь подписок** | `55443`, `/my-post-key/` | Локальный порт и URI сервера подписок |
 | **Steal-Oneself REALITY** | Вкл, `45443/tcp`, `cdn.<домен>` | Поддомен маскировки, fallback через PROXY v1 на `:9443` |
 | **VLESS xHTTP** | Вкл, `50443/tcp`, `/Stream-One-Path/` | H2 Stream-One + ML-KEM-768 + `xtls-rprx-vision` |
-| **Classic REALITY** | Выкл (`46443/tcp`) | Внешний доверенный SNI с автозамером RTT |
+| **Classic REALITY** | Выкл (`46443/tcp`) | Внешний доверенный SNI с автозамером RTT и проверкой коллизий |
 | **Hysteria 2 (UDP)** | Вкл, `40443/udp` | Выделенный UDP-порт для Hysteria 2 |
 | **Native Kernel AWG (`awg0`)** | Вкл, `41443/udp` | Нативный сервер ядра Linux DKMS |
 | **3X-UI AWG v3.2** | Вкл, `42443/udp` | Выделенный инбаунд AWG v3.2 в 3X-UI |
-| **AdGuard Home DoH** | Вкл, `dns.<домен>`, ID `home-router` | Приватный DoH с проверкой `ClientID` и выбором телеметрии в RAM/Zero-Log |
-| **SSL-движок** | `1` Certbot HTTP-01 / `2` `acme.sh` CF | Выпуск сертификатов Let's Encrypt с автопродлением |
+| **AdGuard Home DoH** | Вкл, `dns.<домен>`, ID `home-router` | Приватный DoH (`ClientID` строго `[a-z0-9-]+`) и выбор телеметрии в RAM/Zero-Log |
+| **SSL-движок** | `1` Certbot HTTP-01 / `2` `acme.sh` CF | Выпуск сертификатов Let's Encrypt с автопродлением (+ `try-restart x-ui`) |
+| **Учётные данные в файле** | `y` (опционально скрытие паролей) | Сохранение доступов в `/root/vpn_credentials.txt` (`0600`) открыто или с маскировкой |
 
 Канонические настройки сохраняются в `/etc/myprivatecloud/config.env` и `/etc/myprivatecloud/config.json` (`chmod 0600`), сводка доступов — в `/root/vpn_credentials.txt` (`chmod 0600`).
 
@@ -238,9 +262,10 @@ bash <(curl -fsSL https://raw.githubusercontent.com/Itman75/Nginx-L4-Stream-Rout
 
 ## 9. Приватный DoH AdGuard Home
 
-* **Веб-интерфейс:** `https://dns.yourdomain.online/` (доступ только после авторизации через SSO-портал на основном домене; прямые запросы без сессии получают `404`).
-* **DoH Endpoint:** `https://dns.yourdomain.online/dns-query/<AGH_CLIENT_ID>` (по умолчанию `home-router`). Запросы на `/dns-query` без `ClientID` отклоняются с кодом `404`.
-* **Системный резолвинг хоста:** при успешном старте AGH `systemd-resolved` отключается и маскируется, `/etc/resolv.conf` фиксируется на `127.0.0.1`, а перезапись со стороны `dhclient` и `NetworkManager` блокируется.
+* **Веб-интерфейс:** `https://dns.yourdomain.online/` (доступ только после авторизации через SSO-портал на основном домене с очищающим `302`-редиректом; прямые запросы без сессии получают `404`).
+* **DoH Endpoint:** `https://dns.yourdomain.online/dns-query/<AGH_CLIENT_ID>` (по умолчанию `home-router`, строгий формат `[a-z0-9-]+`). Запросы на `/dns-query` без разрешённого `ClientID` отклоняются с кодом `404`.
+* **Системный резолвинг хоста:** при успешном старте AGH `systemd-resolved` отключается и маскируется, `/etc/resolv.conf` фиксируется на `127.0.0.1`, а перезапись со стороны `dhclient` и `NetworkManager` блокируется. При отключении AGH (`ENABLE_AGH=0`) исходный симлинк `/etc/resolv.conf` восстанавливается автоматически.
+* **Порядок запуска с `awg0`:** в Фазе 2 AGH запускается только на `127.0.0.1:53`, адрес `10.9.0.1` добавляется в `bind_hosts` только в Фазе 4 после успешного старта `awg0` (и удаляется при откате `awg0`).
 * **Телеметрия AGH:** при выборе `AGH_RAM_TELEMETRY=1` файлы `querylog` и `stats` изолируются в `tmpfs` `/run/adguardhome` (юнит `run-adguardhome.mount`, ротация 24ч); при `0` — отключены полностью.
 
 ### Подключение роутеров к DoH
@@ -546,13 +571,14 @@ PersistentKeepalive = 25
 
 ### Автоматическое обслуживание (`system-autoupdate.timer`)
 * **Расписание:** каждое воскресенье в `04:00 UTC` (с задержкой `RandomizedDelaySec=1800`).
-* **Резервирование:** архивирует `/etc/amnezia/amneziawg` и `x-ui.db` в `/var/backups/vpn-autoupdate` (хранение 28 дней).
-* **Circuit Breaker (при обновлении ядра):** перед перезагрузкой проверяется сборка `amneziawg` под новое ядро (включая применение патча PR #265). При ошибке компиляции `reboot` отменяется, сервер остаётся работать на текущем ядре.
+* **Резервирование:** архивирует `/etc/amnezia/amneziawg`, `x-ui.db` и конфиги `/etc/nginx` (при обновлении Nginx) в `/var/backups/vpn-autoupdate` (хранение 28 дней).
+* **Контроль обновлений Nginx и заголовков ядра:** доустанавливает актуальный метапакет заголовков (`linux-headers-generic`, `linux-headers-cloud-amd64` / `cloud-arm64`, `linux-headers-amd64` / `arm64`), временно удерживает `nginx` при базовом `upgrade` и обновляет его отдельно с обязательной проверкой `nginx -t` (при провале перезагрузка блокируется).
+* **Circuit Breaker (при обновлении ядра):** перед перезагрузкой и очисткой (`autoremove`) проверяется сборка всех зарегистрированных версий `amneziawg` под новое ядро (включая применение патча PR #265). При ошибке компиляции `reboot` отменяется, сервер остаётся работать на текущем ядре.
 
 ### Аудитор безопасности и DPI/ТСПУ (`/usr/local/bin/hardcore_dpi_audit.sh`)
-Устанавливается опционально в конце инсталляции. Поддерживает режимы `--mode local` (внешние + локальные проверки), `--mode remote` (только внешнее зондирование), `--test-ratelimit`, `--public` (анонимный вывод без IP, доменов и путей).
-* **R1–R6 (внешний контур):** изоляция портов, Open HTTP Proxy, поведение `80/tcp`, PTR/DDNS, IPv6 Dual-Stack, DNS Origin Leak, Zero/IP/Fake-SNI, TLS 1.0/1.1, изоляция SAN, паритет TLS/JA4S, Plain-HTTP-on-443, J3 Junk-зонды, Host/SNI Confusion на fallback, блокировка сканеров и 14 AI-ботов, аудит HTML/JS/CSS/OWASP/Favicon/XFF, Differential Oracle xHTTP и `SUB_PATH`, AdGuard DoH без/с ClientID, QUIC GREASE (Hy2) и UDP Silent Drop (AWG).
-* **L1–L4 (локальный контур):** эталон xHTTP, `masquerade` Hy2, REALITY (`#7280`, `xver`, `minClientVer`), CVE-уровень Nginx (`NGINX2Root`) + blacklist `sctp`, целостность Xray `config.json`, параметры AWG, утечки DNS, `sshd -T`, `BBR/FQ/TCPMSS/Fail2ban`, паритет UFW vs `ss`, политика Zero-Log и права секретов (`<= 0600`).
+Устанавливается опционально в конце инсталляции. Поддерживает режимы `--mode local` (внешние + локальные проверки), `--mode remote` (только внешнее зондирование), `--test-ratelimit`, `--public` (анонимный вывод без IP, доменов и путей), сохраняя отчёты атомарно с правами `0600`.
+* **R1–R6 (внешний контур):** изоляция портов, Open HTTP Proxy, поведение `80/tcp`, PTR/DDNS, IPv6 Dual-Stack, DNS Origin Leak, Zero/IP/Fake-SNI, TLS 1.0/1.1, изоляция SAN, паритет TLS/JA4S, Plain-HTTP-on-443, J3 Junk-зонды, Host/SNI Confusion на fallback, блокировка сканеров и 14 AI-ботов, аудит HTML/JS/CSS/OWASP/Favicon/XFF, Differential Oracle xHTTP и `SUB_PATH` (с разнесением квоты `zone=scan`), AdGuard DoH без/с ClientID, QUIC GREASE (Hy2) и UDP Silent Drop (AWG).
+* **L1–L4 (локальный контур):** эталон xHTTP, `masquerade` Hy2, REALITY (`#7280`, `xver`, `minClientVer`), CVE-уровень Nginx (`NGINX2Root`) + blacklist `sctp`, целостность Xray `config.json` (с передачей `XRAY_LOCATION_ASSET`), параметры AWG, утечки DNS, `sshd -T`, `BBR/FQ/TCPMSS/Fail2ban`, паритет IPv6 и UFW vs `ss`, политика Zero-Log (включая контроль `rsyslog` и дисковых `/var/log/*`) и права секретов (`<= 0600`).
 
 ---
 
@@ -561,7 +587,7 @@ PersistentKeepalive = 25
 ```bash
 # 1. Проверка синтаксиса Nginx, Xray и статуса основных служб
 nginx -t && systemctl status nginx x-ui myprivatecloud-core --no-pager
-/usr/local/x-ui/bin/xray -test -config /usr/local/x-ui/bin/config.json
+XRAY_LOCATION_ASSET=/usr/local/x-ui/bin /usr/local/x-ui/bin/xray -test -config /usr/local/x-ui/bin/config.json
 
 # 2. Проверка сокетов Nginx в RAM
 ls -la /dev/shm/nginx-http.sock /dev/shm/nginx-drop.sock
@@ -573,9 +599,8 @@ curl -Iv https://IP_СЕРВЕРА 2>&1 | grep -E 'SSL|handshake|alert|reset'
 curl -I --http2 -s https://yourdomain.online/ | grep -i "HTTP/"
 curl -I --http2 -s https://yourdomain.online/Stream-One-Path/ | grep -i "HTTP/"
 
-# 5. Статус нативного AmneziaWG (awg0) и службы AdGuard Home
-awg show awg0
-systemctl status AdGuardHome --no-pager
+# 5. Статус нативного AmneziaWG (awg0), службы systemd и AdGuard Home
+systemctl status awg-quick@awg0 AdGuardHome --no-pager && awg show awg0
 
 # 6. Проверка прослушиваемых локальных (TCP) и выделенных внешних (UDP) портов
 ss -tlnp | grep -E '3000|8088|9443|10443|11111|20443|45443|46443|50443|55443|62789'
@@ -587,8 +612,10 @@ systemctl status network-mss-clamp --no-pager
 iptables -t nat -S HARDENED_NAT
 iptables -t mangle -S HARDENED_MSS
 
-# 8. Проверка политики Zero-Log и квот tmpfs AdGuard Home
+# 8. Проверка политики Zero-Log, rsyslog, Swap/ZRAM и квот tmpfs AdGuard Home
 findmnt /run/adguardhome 2>/dev/null || true
+swapon --show
+systemctl is-active rsyslog 2>/dev/null || echo "rsyslog masked/inactive OK"
 ls -la /var/log/journal 2>/dev/null || echo "journald volatile OK"
 
 # 9. Запуск комплексного аудита безопасности и DPI (если установлен)
@@ -618,8 +645,10 @@ tar -czvf /root/backup_myprivatecloud_$(date +%F_%H%M%S).tar.gz \
   /var/www/html \
   /var/www/steal \
   /etc/ufw/before.rules \
+  /etc/ufw/before6.rules \
   /usr/local/bin/apply-mss-clamp.sh \
   /etc/systemd/system/network-mss-clamp.service \
+  /etc/systemd/system/ufw.service.d/99-mss-clamp.conf \
   /root/amneziawg-client.conf 2>/dev/null || true
 chmod 600 /root/backup_myprivatecloud_*.tar.gz
 ```
