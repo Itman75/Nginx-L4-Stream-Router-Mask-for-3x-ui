@@ -15,6 +15,8 @@ IFS=$'\n\t'
 # PATCH_STEP5_APPLIED
 # PATCH_STEP6_ZRAM_APPLIED
 # PATCH_STEP7_MICRO512_APPLIED
+# PATCH_STEP8_ZRAM_NS_APPLIED
+# PATCH_STEP9_REALITL_APPLIED
 umask 077
 
 export LC_ALL=C.UTF-8
@@ -996,12 +998,12 @@ download_asset() {
 }
 
 benchmark_sni() {
-    # Исключены отечественные домены во избежание детекта SNI/ASN-мисматча на зарубежных VPS
-    local candidates=("gateway.icloud.com" "swdist.apple.com" "dl.google.com" "www.samsung.com" "www.microsoft.com")
+    # Исключены отечественные домены (SNI/ASN-мисматч) и www.microsoft.com (сертификат >8192B в Xray #6356)
+    local candidates=("gateway.icloud.com" "swdist.apple.com" "dl.google.com" "addons.mozilla.org" "www.samsung.com" "www.nvidia.com")
     local best_sni="gateway.icloud.com"
     local min_rtt=999999
 
-    echo -e "${CYAN}[+] Тестирование внешних доверенных SNI для Classic REALITY...${NC}" >&2
+    echo -e "${CYAN}[+] Тестирование глобальных доверенных SNI для Classic REALITY...${NC}" >&2
     for sni in "${candidates[@]}"; do
         local rtt=""
         local is_valid=0
@@ -1025,6 +1027,240 @@ benchmark_sni() {
     done
     echo -e "${GREEN}[OK]${NC} Выбран оптимальный глобальный SNI: ${GREEN}${best_sni}${NC} (${min_rtt} ms)" >&2
     echo -n "$best_sni"
+}
+
+REALITY_SCAN_SNIS=()
+REALITY_SCAN_DONE=0
+
+scan_subnet_reality_sni() {
+    REALITY_SCAN_SNIS=()
+    local arch asset_name exp_sha
+    arch=$(uname -m)
+    case "$arch" in
+        x86_64)
+            asset_name="RealiTLScanner-linux-amd64"
+            exp_sha="a55595446de9f1c2e6c5c3cd766a7320a11115947df48f101749bb62c8055592"
+            ;;
+        aarch64|arm64)
+            asset_name="RealiTLScanner-linux-arm64"
+            exp_sha="27bdd3e53d4391c66c8df3391d3c3fb5eb2dc356125f2fb33ac58fcaaf8f88b3"
+            ;;
+        *)
+            warn "RealiTLScanner не поддерживает архитектуру ${arch}; используется benchmark_sni()."
+            return 1
+            ;;
+    esac
+
+    local self_ip="" scan_cidr=""
+    self_ip=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src") {print $(i+1); exit}}' || true)
+    scan_cidr=$(SELF_IP="$self_ip" python3 - << 'EOF_CHK_SELFIP'
+import ipaddress, os
+raw = os.environ.get("SELF_IP", "").strip()
+try:
+    ip = ipaddress.IPv4Address(raw)
+    if ip.is_global and not ip.is_private and not ip.is_loopback and not ip.is_link_local and not ip.is_multicast:
+        net = ipaddress.IPv4Network(f"{raw}/24", strict=False)
+        print(f"{raw}|{net}")
+except Exception:
+    pass
+EOF_CHK_SELFIP
+    )
+    if [ -z "$scan_cidr" ]; then
+        self_ip=$(curl -s4 --connect-timeout 3 icanhazip.com || curl -s4 --connect-timeout 3 ifconfig.me || echo "")
+        scan_cidr=$(SELF_IP="$self_ip" python3 - << 'EOF_CHK_EXTIP'
+import ipaddress, os
+raw = os.environ.get("SELF_IP", "").strip()
+try:
+    ip = ipaddress.IPv4Address(raw)
+    if ip.is_global and not ip.is_private and not ip.is_loopback and not ip.is_link_local and not ip.is_multicast:
+        net = ipaddress.IPv4Network(f"{raw}/24", strict=False)
+        print(f"{raw}|{net}")
+except Exception:
+    pass
+EOF_CHK_EXTIP
+        )
+    fi
+
+    if [ -z "$scan_cidr" ]; then
+        warn "Не удалось определить публичный IPv4/CIDR /24 для RealiTLScanner."
+        return 1
+    fi
+    self_ip="${scan_cidr%%|*}"
+    scan_cidr="${scan_cidr#*|}"
+
+    local scanner_bin="${WORK_DISK_TMP}/realitlscanner"
+    local csv_out="${WORK_DISK_TMP}/realitl_scan.csv"
+    rm -f "$scanner_bin" "$csv_out"
+
+    local -a scan_urls=()
+    local base_url="https://github.com/XTLS/RealiTLScanner/releases/download/v0.2.3/${asset_name}"
+    if [ "${GEO_PROFILE:-2}" = "1" ]; then
+        scan_urls=(
+            "https://ghfast.top/${base_url}"
+            "https://ghproxy.net/${base_url}"
+            "$base_url"
+        )
+    else
+        scan_urls=(
+            "$base_url"
+            "https://ghfast.top/${base_url}"
+        )
+    fi
+
+    log "Загрузка XTLS/RealiTLScanner v0.2.3 (${asset_name})..."
+    if ! download_asset "$scanner_bin" "${scan_urls[@]}"; then
+        rm -f "$scanner_bin"
+        warn "Не удалось загрузить RealiTLScanner v0.2.3; откат на глобальный benchmark_sni()."
+        return 1
+    fi
+
+    local act_sha
+    act_sha=$(sha256sum "$scanner_bin" | awk '{print tolower($1)}')
+    if [ "$act_sha" != "$exp_sha" ]; then
+        rm -f "$scanner_bin"
+        warn "SHA-256 RealiTLScanner ($act_sha) != $exp_sha! Бинарник удалён."
+        return 1
+    fi
+    chmod 0700 "$scanner_bin"
+    ok "SHA-256 RealiTLScanner v0.2.3 верифицирован ($act_sha)."
+
+    log "Сканирование подсети ${scan_cidr} (16 потоков, лимит 25с)..."
+    timeout 25 "$scanner_bin" -addr "$scan_cidr" -port 443 -thread 16 -timeout 3 -out "$csv_out" >/dev/null 2>&1 || true
+    rm -f "$scanner_bin"
+
+    if [ ! -s "$csv_out" ]; then
+        rm -f "$csv_out"
+        warn "RealiTLScanner не вернул подходящих кандидатов в ${scan_cidr}."
+        return 1
+    fi
+
+    local excl_list="${PRIMARY_DOMAIN} ${AGH_DOMAIN:-} ${STEAL_DOMAINS[*]:-}"
+    local filtered_rows=""
+    filtered_rows=$(SCAN_CSV="$csv_out" SELF_IP="$self_ip" EXCLUDE_DOMAINS="$excl_list" python3 - << 'EOF_REALITL_FILTER'
+import csv
+import os
+import re
+import socket
+import subprocess
+from urllib.parse import urlparse
+
+csv_p = os.environ.get("SCAN_CSV", "")
+self_ip = os.environ.get("SELF_IP", "").strip()
+excl = {d.strip().lower() for d in os.environ.get("EXCLUDE_DOMAINS", "").split() if d.strip()}
+
+ddns_sfx = (
+    "duckdns.org", "no-ip.org", "no-ip.com", "ddns.net", "hopto.org",
+    "zapto.org", "dynu.net", "ydns.eu", "dedyn.io", "nip.io", "sslip.io",
+)
+noise_kws = (
+    "localhost", "invalid", "localdomain", "plesk", "ispmanager",
+    "cpanel", "directadmin", "webmin", "traefik", "kubernetes",
+    "k8s", "docker", "unifi", "proxmox", "example.", "test.",
+)
+fqdn_re = re.compile(r"^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$")
+
+candidates = {}
+with open(csv_p, "r", encoding="utf-8", errors="ignore") as fh:
+    reader = csv.DictReader(fh)
+    for row in reader:
+        norm = {str(k or "").strip().upper(): str(v or "").strip() for k, v in row.items()}
+        ip = norm.get("IP", "")
+        tls = norm.get("TLS", "")
+        alpn = norm.get("ALPN", "").lower()
+        curve = norm.get("CURVE", "")
+        clen_s = norm.get("CERT_LENGTH", "")
+        dom = norm.get("CERT_DOMAIN", "").lower().rstrip(".")
+        issuer = norm.get("CERT_ISSUER", "")
+
+        if not ip or ip == self_ip:
+            continue
+        if "1.3" not in tls or alpn != "h2":
+            continue
+        if curve not in ("X25519", "X25519MLKEM768"):
+            continue
+        if not clen_s.isdigit():
+            continue
+        clen = int(clen_s)
+        if clen <= 0 or clen > 7500:
+            continue
+        if not dom or "*" in dom or not fqdn_re.match(dom):
+            continue
+        if dom in excl or any(dom.endswith("." + s) or dom == s for s in ddns_sfx):
+            continue
+        if any(kw in dom for kw in noise_kws):
+            continue
+        iss_l = issuer.lower()
+        if not issuer or "cloudflare origin" in iss_l or "self-signed" in iss_l:
+            continue
+        if dom not in candidates:
+            candidates[dom] = (ip, issuer[:32], curve, clen)
+
+verified = []
+for dom, (ip, issuer, curve, clen) in list(candidates.items())[:24]:
+    try:
+        infos = socket.getaddrinfo(dom, 443, socket.AF_INET, socket.SOCK_STREAM)
+        resolved = {sa[0] for _, _, _, _, sa in infos}
+    except Exception:
+        continue
+    if ip not in resolved:
+        continue
+
+    try:
+        p = subprocess.run(
+            [
+                "curl", "-s", "-o", "/dev/null",
+                "-w", "%{http_code}|%{time_appconnect}|%{redirect_url}",
+                "--connect-timeout", "2", "-m", "4",
+                "--http2", "--tlsv1.3",
+                f"https://{dom}/",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=6,
+        )
+        if p.returncode != 0:
+            continue
+        parts = p.stdout.strip().split("|", 2)
+        code = parts[0] if parts else "000"
+        rtt_s = parts[1] if len(parts) > 1 else "0"
+        redir = parts[2] if len(parts) > 2 else ""
+        if code == "000":
+            continue
+        if redir:
+            rh = (urlparse(redir).hostname or "").lower()
+            if rh and rh != dom and not rh.endswith("." + dom) and not dom.endswith("." + rh):
+                continue
+        rtt_f = float(rtt_s)
+        if rtt_f <= 0.0001:
+            continue
+        rtt_ms = max(1, int(rtt_f * 1000))
+        verified.append((rtt_ms, dom, ip, issuer, curve, clen))
+    except Exception:
+        continue
+
+verified.sort(key=lambda x: (x[0], x[5]))
+for rtt_ms, dom, ip, issuer, curve, clen in verified[:8]:
+    clean_iss = issuer.replace("|", "/")
+    print(f"{dom}|{ip}|{clean_iss}|{curve}|{clen}|{rtt_ms}")
+EOF_REALITL_FILTER
+    )
+    rm -f "$csv_out"
+
+    if [ -z "$filtered_rows" ]; then
+        warn "После проверки A-записей, CERT_LENGTH<=7500 и TLS 1.3 подходящих соседей в ${scan_cidr} не найдено."
+        return 1
+    fi
+
+    echo -e "${GREEN}[OK]${NC} Оптимальные SNI в подсети ${CYAN}${scan_cidr}${NC} (отфильтрованы по A-записи, TLS 1.3 + h2, <=7500B):" >&2
+    local idx=0
+    local r_dom r_ip r_iss r_curve r_clen r_rtt
+    while IFS='|' read -r r_dom r_ip r_iss r_curve r_clen r_rtt; do
+        [ -n "$r_dom" ] || continue
+        idx=$((idx + 1))
+        REALITY_SCAN_SNIS+=("$r_dom")
+        echo -e "  ${GREEN}[${idx}]${NC} ${CYAN}${r_dom}${NC} (${r_ip} | ${r_iss} | ${r_curve} | ${r_clen}B | ${GREEN}${r_rtt} ms${NC})" >&2
+    done <<< "$filtered_rows"
+    return 0
 }
 
 for alt_db in "/etc/x-ui/x-ui.db" "/usr/local/x-ui/bin/x-ui.db" "/etc/x-ui/db/x-ui.db"; do
@@ -1143,11 +1379,11 @@ EOF
 fi
 
 has_active_zram() {
-    grep -qE '^/dev/zram[0-9]+' /proc/swaps 2>/dev/null
+    grep -qE '^(/dev/)?zram[0-9]+\b' /proc/swaps 2>/dev/null
 }
 
 has_active_disk_swap() {
-    awk 'NR>1 && $1 !~ /^\/dev\/zram/ {f=1} END{exit !f}' /proc/swaps 2>/dev/null
+    awk 'NR>1 && $1 !~ /^(\/dev\/)?zram[0-9]+$/ {f=1} END{exit !f}' /proc/swaps 2>/dev/null
 }
 
 get_total_active_swap_mb() {
@@ -1176,7 +1412,7 @@ disable_managed_zram() {
     if systemctl list-unit-files zram-swap.service >/dev/null 2>&1; then
         systemctl disable --now zram-swap.service >/dev/null 2>&1 || true
     fi
-    swapoff /dev/zram0 2>/dev/null || true
+    swapoff /dev/zram0 2>/dev/null || swapoff /zram0 2>/dev/null || true
     if [ -w /sys/block/zram0/reset ]; then
         echo 1 > /sys/block/zram0/reset 2>/dev/null || true
     fi
@@ -1334,7 +1570,7 @@ ACTION="${1:-start}"
 ZRAM_SIZE_MB="__ZRAM_SIZE_MB__"
 
 if [ "$ACTION" = "stop" ]; then
-    swapoff /dev/zram0 2>/dev/null || true
+    swapoff /dev/zram0 2>/dev/null || swapoff /zram0 2>/dev/null || true
     if [ -w /sys/block/zram0/reset ]; then
         echo 1 > /sys/block/zram0/reset 2>/dev/null || true
     fi
@@ -1353,7 +1589,7 @@ if [ ! -e /sys/block/zram0 ] && [ -r /sys/class/zram-control/hot_add ]; then
 fi
 [ -b /dev/zram0 ] || { echo "zram0 device unavailable" >&2; exit 1; }
 
-swapoff /dev/zram0 2>/dev/null || true
+swapoff /dev/zram0 2>/dev/null || swapoff /zram0 2>/dev/null || true
 echo 1 > /sys/block/zram0/reset 2>/dev/null || true
 
 if [ -r /sys/block/zram0/comp_algorithm ]; then
@@ -1388,8 +1624,6 @@ RemainAfterExit=yes
 ExecStart=/usr/local/bin/zram-swap.sh start
 ExecStop=/usr/local/bin/zram-swap.sh stop
 NoNewPrivileges=true
-ProtectHome=true
-PrivateTmp=true
 
 [Install]
 WantedBy=multi-user.target
@@ -1398,7 +1632,7 @@ EOF_ZRAM_SVC
     mv -f /etc/systemd/system/zram-swap.service.tmp /etc/systemd/system/zram-swap.service
 
     systemctl daemon-reload
-    if systemctl enable --now zram-swap.service >/dev/null 2>&1 && grep -qE '^/dev/zram0\b' /proc/swaps 2>/dev/null; then
+    if systemctl enable --now zram-swap.service >/dev/null 2>&1 && grep -qE '^(/dev/)?zram0\b' /proc/swaps 2>/dev/null; then
         sysctl -w vm.swappiness=100 >/dev/null 2>&1 || true
         sysctl -w vm.page-cluster=0 >/dev/null 2>&1 || true
         ok "Нативный ZRAM (/dev/zram0, ${zram_mb} MB) успешно активирован."
@@ -2157,6 +2391,13 @@ fi
 
 declare -A CLASSIC_PORT_SNIS=()
 if [ "$ENABLE_CLASSIC" -eq 1 ]; then
+    if [ "${REALITY_SCAN_DONE:-0}" -eq 0 ]; then
+        if prompt_yes_no "  Просканировать подсеть /24 вашего VPS утилитой RealiTLScanner v0.2.3 (16 потоков, 25с) для подбора соседних SNI?" "n"; then
+            scan_subnet_reality_sni || true
+        fi
+        REALITY_SCAN_DONE=1
+    fi
+
     while true; do
         prompt_tcp_port "  Локальный порт Xray для Classic REALITY" "$DETECTED_CLASSIC_PORT" PORT_VAL
 
@@ -2165,8 +2406,16 @@ if [ "$ENABLE_CLASSIC" -eq 1 ]; then
             ALL_REALITY_PORTS+=("$PORT_VAL")
         fi
 
-        AUTO_BENCH_SNI="${DETECTED_CLASSIC_SNI:-$(benchmark_sni)}"
-        echo -e "${CYAN}  Введите внешние SNI для порта $PORT_VAL (для завершения - пусто и Enter):${NC}"
+        if [ "${#REALITY_SCAN_SNIS[@]}" -gt 0 ]; then
+            AUTO_BENCH_SNI="${DETECTED_CLASSIC_SNI:-${REALITY_SCAN_SNIS[0]}}"
+        else
+            AUTO_BENCH_SNI="${DETECTED_CLASSIC_SNI:-$(benchmark_sni)}"
+        fi
+        if [ "${#REALITY_SCAN_SNIS[@]}" -gt 0 ]; then
+            echo -e "${CYAN}  Введите номер (1-${#REALITY_SCAN_SNIS[@]}) или внешний SNI для порта $PORT_VAL (для завершения - пусто и Enter):${NC}"
+        else
+            echo -e "${CYAN}  Введите внешние SNI для порта $PORT_VAL (для завершения - пусто и Enter):${NC}"
+        fi
         added_sni_count=0
         port_snis_str=""
         while true; do
@@ -2188,6 +2437,15 @@ if [ "$ENABLE_CLASSIC" -eq 1 ]; then
                     continue
                 fi
                 break
+            fi
+
+            if [[ "$C_SNI" =~ ^[0-9]+$ ]] && [ "${#REALITY_SCAN_SNIS[@]}" -gt 0 ]; then
+                if [ "$C_SNI" -ge 1 ] && [ "$C_SNI" -le "${#REALITY_SCAN_SNIS[@]}" ]; then
+                    C_SNI="${REALITY_SCAN_SNIS[$((C_SNI - 1))]}"
+                else
+                    warn "    Некорректный номер кандидата: '$C_SNI'. Допустимы 1-${#REALITY_SCAN_SNIS[@]} или домен."
+                    continue
+                fi
             fi
 
             if [[ ! "$C_SNI" =~ ^([a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?\.)+[a-zA-Z]{2,}$ ]]; then
