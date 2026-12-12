@@ -17,6 +17,8 @@ IFS=$'\n\t'
 # PATCH_STEP7_MICRO512_APPLIED
 # PATCH_STEP8_ZRAM_NS_APPLIED
 # PATCH_STEP9_REALITL_APPLIED
+# PATCH_STEP10_ZRAM_RESTART_APPLIED
+# PATCH_STEP11_ZRAM1500_APPLIED
 umask 077
 
 export LC_ALL=C.UTF-8
@@ -329,7 +331,7 @@ if [ "$TOTAL_RAM_MB" -lt 750 ]; then
     AGH_TMPFS_SIZE="16M"
     FASTAPI_MEM_MAX="110M"
     FASTAPI_WORKERS="1"
-elif [ "$TOTAL_RAM_MB" -lt 1500 ]; then
+elif [ "$TOTAL_RAM_MB" -lt 1400 ]; then
     # Low-Memory Profile (1 GB RAM)
     SYSCTL_UDP_MEM="16384 32768 65536"
     NF_CONNTRACK_MAX="131072"
@@ -345,20 +347,23 @@ elif [ "$TOTAL_RAM_MB" -lt 1500 ]; then
     FASTAPI_MEM_MAX="150M"
     FASTAPI_WORKERS="1"
 elif [ "$TOTAL_RAM_MB" -lt 3500 ]; then
-    # Standard Profile (2 GB RAM)
+    # Standard Profile (1.5-2 GB RAM + ZRAM)
     SYSCTL_UDP_MEM="32768 65536 131072"
     NF_CONNTRACK_MAX="262144"
-    XUI_GOMEMLIMIT="350MiB"
-    XUI_GOGC="80"
-    XUI_MEM_HIGH="450M"
-    XUI_MEM_MAX="600M"
-    AGH_GOMEMLIMIT="320MiB"
-    AGH_MEM_HIGH="380M"
-    AGH_MEM_MAX="512M"
-    FASTAPI_MEM_HIGH="120M"
-    AGH_TMPFS_SIZE="48M"
-    FASTAPI_MEM_MAX="180M"
+    XUI_GOMEMLIMIT="280MiB"
+    XUI_GOGC="70"
+    XUI_MEM_HIGH="380M"
+    XUI_MEM_MAX="520M"
+    AGH_GOMEMLIMIT="260MiB"
+    AGH_MEM_HIGH="320M"
+    AGH_MEM_MAX="440M"
+    FASTAPI_MEM_HIGH="110M"
+    AGH_TMPFS_SIZE="32M"
+    FASTAPI_MEM_MAX="170M"
     FASTAPI_WORKERS="1"
+    if [ "$TOTAL_RAM_MB" -lt 1800 ]; then
+        BUILD_MAKEFLAGS="-j1"
+    fi
 elif [ "$TOTAL_RAM_MB" -lt 7500 ]; then
     # High-Load Profile (4 GB RAM)
     SYSCTL_UDP_MEM="65536 131072 262144"
@@ -1632,7 +1637,7 @@ EOF_ZRAM_SVC
     mv -f /etc/systemd/system/zram-swap.service.tmp /etc/systemd/system/zram-swap.service
 
     systemctl daemon-reload
-    if systemctl enable --now zram-swap.service >/dev/null 2>&1 && grep -qE '^(/dev/)?zram0\b' /proc/swaps 2>/dev/null; then
+    if systemctl enable zram-swap.service >/dev/null 2>&1 && systemctl restart zram-swap.service >/dev/null 2>&1 && grep -qE '^(/dev/)?zram0\b' /proc/swaps 2>/dev/null; then
         sysctl -w vm.swappiness=100 >/dev/null 2>&1 || true
         sysctl -w vm.page-cluster=0 >/dev/null 2>&1 || true
         ok "Нативный ZRAM (/dev/zram0, ${zram_mb} MB) успешно активирован."
@@ -1657,7 +1662,7 @@ if [ "$VIRT_TYPE" = "lxc" ] || [ "$VIRT_TYPE" = "openvz" ] || [ "$VIRT_TYPE" = "
     if [ "$TOTAL_RAM_MB" -lt 750 ] && [ "${CUR_SWAP_MB:-0}" -lt 256 ]; then
         warn "КРИТИЧНО (Micro-Profile ${TOTAL_RAM_MB} MB RAM): при ОЗУ <= 512 МБ в контейнере без swap от хоста полный стек (особенно AGH и сборка DKMS) не поместится в память."
     fi
-elif [ "$TOTAL_RAM_MB" -lt 2500 ]; then
+elif [ "$TOTAL_RAM_MB" -lt 1400 ]; then
     if [ "$TOTAL_RAM_MB" -lt 750 ] && [ "${CUR_SWAP_MB:-0}" -lt 512 ]; then
         warn "Micro-Profile (${TOTAL_RAM_MB} MB RAM): подключение дискового /swapfile обязательно во избежание OOM при установке пакетов и работе стека."
     fi
@@ -1665,15 +1670,15 @@ elif [ "$TOTAL_RAM_MB" -lt 2500 ]; then
         echo -e "  0) ${GREEN}Сохранить текущую конфигурацию подкачки (${CUR_SWAP_MB} MB)${NC}"
         echo -e "  1) ${CYAN}Создать / пересоздать управляемый дисковый Swap (/swapfile)${NC}"
         echo -e "  2) ${YELLOW}Пропустить / не изменять${NC}"
-        prompt_choice "Выберите режим подкачки (ОЗУ <= 2 ГБ)" "0" MEM_CHOICE "0" "1" "2"
+        prompt_choice "Выберите режим подкачки (ОЗУ < 1.5 ГБ)" "0" MEM_CHOICE "0" "1" "2"
         if [ "$MEM_CHOICE" = "1" ]; then
             disable_managed_zram
             setup_disk_swapfile || true
         fi
     else
-        echo -e "  1) ${GREEN}Подключить дисковый Swap (/swapfile)${NC} (Рекомендуется для ОЗУ <= 2 ГБ — защита apt/DKMS от OOM)"
+        echo -e "  1) ${GREEN}Подключить дисковый Swap (/swapfile)${NC} (Рекомендуется для ОЗУ < 1.5 ГБ — защита apt/DKMS от OOM)"
         echo -e "  2) ${CYAN}Пропустить${NC} создание Swap"
-        prompt_choice "Выберите режим подкачки (ОЗУ <= 2 ГБ)" "1" MEM_CHOICE "1" "2"
+        prompt_choice "Выберите режим подкачки (ОЗУ < 1.5 ГБ)" "1" MEM_CHOICE "1" "2"
         if [ "$MEM_CHOICE" = "1" ]; then
             disable_managed_zram
             setup_disk_swapfile || true
@@ -1685,7 +1690,7 @@ else
         echo -e "  1) ${CYAN}Перенастроить ZRAM (zstd, 50% RAM до 4096 MB)${NC}"
         echo -e "  2) ${YELLOW}Переключиться на дисковый Swap (/swapfile)${NC}"
         echo -e "  3) ${CYAN}Пропустить${NC}"
-        prompt_choice "Выберите режим подкачки (ОЗУ > 2 ГБ)" "0" MEM_CHOICE "0" "1" "2" "3"
+        prompt_choice "Выберите режим подкачки (ОЗУ >= 1.5 ГБ)" "0" MEM_CHOICE "0" "1" "2" "3"
         case "$MEM_CHOICE" in
             1)
                 if setup_native_zram; then
@@ -1703,10 +1708,10 @@ else
                 ;;
         esac
     else
-        echo -e "  1) ${GREEN}Подключить ZRAM (сжатый swap в RAM, алгоритм zstd)${NC} (Рекомендуется для ОЗУ > 2 ГБ)"
+        echo -e "  1) ${GREEN}Подключить ZRAM (сжатый swap в RAM, алгоритм zstd)${NC} (Рекомендуется для ОЗУ >= 1.5 ГБ)"
         echo -e "  2) ${CYAN}Подключить дисковый Swap (/swapfile)${NC}"
         echo -e "  3) ${YELLOW}Пропустить${NC}"
-        prompt_choice "Выберите режим подкачки (ОЗУ > 2 ГБ)" "1" MEM_CHOICE "1" "2" "3"
+        prompt_choice "Выберите режим подкачки (ОЗУ >= 1.5 ГБ)" "1" MEM_CHOICE "1" "2" "3"
         case "$MEM_CHOICE" in
             1)
                 if setup_native_zram; then
