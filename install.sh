@@ -13,6 +13,8 @@ IFS=$'\n\t'
 # PATCH_STEP3_APPLIED
 # PATCH_STEP4_APPLIED
 # PATCH_STEP5_APPLIED
+# PATCH_STEP6_ZRAM_APPLIED
+# PATCH_STEP7_MICRO512_APPLIED
 umask 077
 
 export LC_ALL=C.UTF-8
@@ -287,7 +289,45 @@ calc_cpu_mask() {
 CPU_MASK=$(calc_cpu_mask "$CPU_CORES")
 
 # Динамический расчет квот оперативной памяти и воркеров
-if [ "$TOTAL_RAM_MB" -lt 1500 ]; then
+SYSCTL_RMEM_MAX="67108864"
+SYSCTL_WMEM_MAX="67108864"
+SYSCTL_TCP_RMEM="4096 87380 67108864"
+SYSCTL_TCP_WMEM="4096 65536 67108864"
+SYSCTL_SOMAXCONN="65535"
+SYSCTL_TW_BUCKETS="524288"
+SYSCTL_RPS_ENTRIES="32768"
+JOURNALD_RUNTIME_MAX="16M"
+NGINX_WORKER_CONNS="65535"
+AGH_CACHE_SIZE="8388608"
+BUILD_MAKEFLAGS=""
+
+if [ "$TOTAL_RAM_MB" -lt 750 ]; then
+    # Micro-Profile (512 MB RAM)
+    SYSCTL_RMEM_MAX="16777216"
+    SYSCTL_WMEM_MAX="16777216"
+    SYSCTL_TCP_RMEM="4096 87380 16777216"
+    SYSCTL_TCP_WMEM="4096 65536 16777216"
+    SYSCTL_SOMAXCONN="16384"
+    SYSCTL_TW_BUCKETS="131072"
+    SYSCTL_RPS_ENTRIES="8192"
+    SYSCTL_UDP_MEM="4096 8192 16384"
+    NF_CONNTRACK_MAX="32768"
+    JOURNALD_RUNTIME_MAX="8M"
+    NGINX_WORKER_CONNS="16384"
+    AGH_CACHE_SIZE="2097152"
+    BUILD_MAKEFLAGS="-j1"
+    XUI_GOMEMLIMIT="75MiB"
+    XUI_GOGC="30"
+    XUI_MEM_HIGH="150M"
+    XUI_MEM_MAX="220M"
+    AGH_GOMEMLIMIT="100MiB"
+    AGH_MEM_HIGH="130M"
+    AGH_MEM_MAX="180M"
+    FASTAPI_MEM_HIGH="70M"
+    AGH_TMPFS_SIZE="16M"
+    FASTAPI_MEM_MAX="110M"
+    FASTAPI_WORKERS="1"
+elif [ "$TOTAL_RAM_MB" -lt 1500 ]; then
     # Low-Memory Profile (1 GB RAM)
     SYSCTL_UDP_MEM="16384 32768 65536"
     NF_CONNTRACK_MAX="131072"
@@ -1140,7 +1180,7 @@ disable_managed_zram() {
     if [ -w /sys/block/zram0/reset ]; then
         echo 1 > /sys/block/zram0/reset 2>/dev/null || true
     fi
-    rm -f /etc/systemd/system/zram-swap.service /usr/local/bin/zram-swap.sh /usr/local/bin/zram-swap.sh.tmp 2>/dev/null || true
+    rm -f /etc/systemd/system/zram-swap.service /usr/local/bin/zram-swap.sh /usr/local/bin/zram-swap.sh.tmp /etc/modules-load.d/zram.conf /etc/modules-load.d/zram.conf.tmp 2>/dev/null || true
     systemctl daemon-reload 2>/dev/null || true
 }
 
@@ -1155,10 +1195,12 @@ setup_disk_swapfile() {
 
     if [ "$avail_mb" -ge 6144 ]; then
         swap_mb=2048
-    elif [ "$avail_mb" -ge 3584 ]; then
+    elif [ "$avail_mb" -ge 2560 ]; then
         swap_mb=1024
+    elif [ "$TOTAL_RAM_MB" -lt 750 ] && [ "$avail_mb" -ge 1536 ]; then
+        swap_mb=512
     else
-        warn "Недостаточно свободного места на '/' (${avail_mb} MB доступно; требуется >= 3584 MB). Создание /swapfile пропущено."
+        warn "Недостаточно свободного места на '/' (${avail_mb} MB доступно; требуется >= 2560 MB). Создание /swapfile пропущено."
         return 1
     fi
 
@@ -1232,22 +1274,57 @@ setup_disk_swapfile() {
 }
 
 setup_native_zram() {
-    local zram_mb
+    local zram_mb k_rel
     zram_mb=$(( TOTAL_RAM_MB / 2 ))
     [ "$zram_mb" -lt 512 ] && zram_mb=512
     [ "$zram_mb" -gt 4096 ] && zram_mb=4096
 
     modprobe zram num_devices=1 2>/dev/null || modprobe zram 2>/dev/null || true
+    if command -v udevadm >/dev/null 2>&1; then
+        udevadm settle --timeout=5 2>/dev/null || true
+    fi
     if [ ! -e /sys/block/zram0 ] && [ -r /sys/class/zram-control/hot_add ]; then
         cat /sys/class/zram-control/hot_add >/dev/null 2>&1 || true
+        if command -v udevadm >/dev/null 2>&1; then
+            udevadm settle --timeout=5 2>/dev/null || true
+        fi
     fi
+
+    if [ ! -b /dev/zram0 ] && [ "${OS_ID:-}" = "ubuntu" ]; then
+        k_rel=$(uname -r)
+        log "Модуль zram отсутствует в базовом образе; установка linux-modules-extra-${k_rel}..."
+        wait_for_apt_lock
+        if ! DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get -o DPkg::Lock::Timeout=120 install -y -q "linux-modules-extra-${k_rel}" >/dev/null 2>&1; then
+            wait_for_apt_lock
+            apt-get -o DPkg::Lock::Timeout=120 update -q >/dev/null 2>&1 || true
+            DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get -o DPkg::Lock::Timeout=120 install -y -q "linux-modules-extra-${k_rel}" >/dev/null 2>&1 || true
+        fi
+        depmod -a "$k_rel" 2>/dev/null || true
+        modprobe zram num_devices=1 2>/dev/null || modprobe zram 2>/dev/null || true
+        if command -v udevadm >/dev/null 2>&1; then
+            udevadm settle --timeout=5 2>/dev/null || true
+        fi
+        if [ ! -e /sys/block/zram0 ] && [ -r /sys/class/zram-control/hot_add ]; then
+            cat /sys/class/zram-control/hot_add >/dev/null 2>&1 || true
+            if command -v udevadm >/dev/null 2>&1; then
+                udevadm settle --timeout=5 2>/dev/null || true
+            fi
+        fi
+    fi
+
     if [ ! -b /dev/zram0 ]; then
         warn "Модуль ядра zram отсутствует или /dev/zram0 недоступен в текущем ядре ($(uname -r))."
         return 1
     fi
 
     log "Настройка нативного ZRAM Swap (/dev/zram0, ${zram_mb} MB, priority=100)..."
-    mkdir -p /usr/local/bin /etc/systemd/system
+    mkdir -p /usr/local/bin /etc/systemd/system /etc/modules-load.d
+    chmod 0755 /usr/local/bin /etc/systemd/system /etc/modules-load.d 2>/dev/null || true
+
+    printf 'zram\n' > /etc/modules-load.d/zram.conf.tmp
+    chmod 0644 /etc/modules-load.d/zram.conf.tmp
+    mv -f /etc/modules-load.d/zram.conf.tmp /etc/modules-load.d/zram.conf
+
     cat << 'EOF_ZRAM_SH' > /usr/local/bin/zram-swap.sh.tmp
 #!/usr/bin/env bash
 set -Eeuo pipefail
@@ -1265,8 +1342,14 @@ if [ "$ACTION" = "stop" ]; then
 fi
 
 modprobe zram num_devices=1 2>/dev/null || modprobe zram 2>/dev/null || true
+if command -v udevadm >/dev/null 2>&1; then
+    udevadm settle --timeout=5 2>/dev/null || true
+fi
 if [ ! -e /sys/block/zram0 ] && [ -r /sys/class/zram-control/hot_add ]; then
     cat /sys/class/zram-control/hot_add >/dev/null 2>&1 || true
+    if command -v udevadm >/dev/null 2>&1; then
+        udevadm settle --timeout=5 2>/dev/null || true
+    fi
 fi
 [ -b /dev/zram0 ] || { echo "zram0 device unavailable" >&2; exit 1; }
 
@@ -1277,8 +1360,9 @@ if [ -r /sys/block/zram0/comp_algorithm ]; then
     avail_algos=$(cat /sys/block/zram0/comp_algorithm 2>/dev/null || echo "")
     for algo in zstd lz4 lzo-rle lzo; do
         if printf '%s' "$avail_algos" | grep -qw "$algo"; then
-            echo "$algo" > /sys/block/zram0/comp_algorithm 2>/dev/null || true
-            break
+            if echo "$algo" > /sys/block/zram0/comp_algorithm 2>/dev/null; then
+                break
+            fi
         fi
     done
 fi
@@ -1294,8 +1378,9 @@ EOF_ZRAM_SH
     cat << 'EOF_ZRAM_SVC' > /etc/systemd/system/zram-swap.service.tmp
 [Unit]
 Description=Native Kernel ZRAM Swap Device (/dev/zram0)
-After=local-fs.target
-Before=swap.target
+After=local-fs.target systemd-modules-load.service
+Wants=systemd-modules-load.service
+Before=x-ui.service nginx.service AdGuardHome.service myprivatecloud-core.service
 
 [Service]
 Type=oneshot
@@ -1304,6 +1389,7 @@ ExecStart=/usr/local/bin/zram-swap.sh start
 ExecStop=/usr/local/bin/zram-swap.sh stop
 NoNewPrivileges=true
 ProtectHome=true
+PrivateTmp=true
 
 [Install]
 WantedBy=multi-user.target
@@ -1319,7 +1405,8 @@ EOF_ZRAM_SVC
         return 0
     fi
 
-    warn "Сбой запуска zram-swap.service; откат юнита..."
+    warn "Сбой запуска zram-swap.service; диагностика:"
+    journalctl -u zram-swap.service --no-pager -n 15 >&2 2>/dev/null || true
     disable_managed_zram
     return 1
 }
@@ -1333,7 +1420,13 @@ echo -e "  Обнаружено RAM: ${GREEN}${TOTAL_RAM_MB} MB${NC} | Акти�
 
 if [ "$VIRT_TYPE" = "lxc" ] || [ "$VIRT_TYPE" = "openvz" ] || [ "$VIRT_TYPE" = "docker" ]; then
     warn "Обнаружена контейнеризация (${VIRT_TYPE}): управление swap/zram со стороны гостевой ОС обычно заблокировано хост-ядром. Этап пропущен."
+    if [ "$TOTAL_RAM_MB" -lt 750 ] && [ "${CUR_SWAP_MB:-0}" -lt 256 ]; then
+        warn "КРИТИЧНО (Micro-Profile ${TOTAL_RAM_MB} MB RAM): при ОЗУ <= 512 МБ в контейнере без swap от хоста полный стек (особенно AGH и сборка DKMS) не поместится в память."
+    fi
 elif [ "$TOTAL_RAM_MB" -lt 2500 ]; then
+    if [ "$TOTAL_RAM_MB" -lt 750 ] && [ "${CUR_SWAP_MB:-0}" -lt 512 ]; then
+        warn "Micro-Profile (${TOTAL_RAM_MB} MB RAM): подключение дискового /swapfile обязательно во избежание OOM при установке пакетов и работе стека."
+    fi
     if has_active_disk_swap && [ "$CUR_SWAP_MB" -ge 900 ]; then
         echo -e "  0) ${GREEN}Сохранить текущую конфигурацию подкачки (${CUR_SWAP_MB} MB)${NC}"
         echo -e "  1) ${CYAN}Создать / пересоздать управляемый дисковый Swap (/swapfile)${NC}"
@@ -1361,9 +1454,11 @@ else
         prompt_choice "Выберите режим подкачки (ОЗУ > 2 ГБ)" "0" MEM_CHOICE "0" "1" "2" "3"
         case "$MEM_CHOICE" in
             1)
-                disable_managed_swapfile
-                if ! setup_native_zram; then
+                if setup_native_zram; then
+                    disable_managed_swapfile
+                else
                     if prompt_yes_no "Подключить вместо ZRAM дисковый Swap (/swapfile)?" "y"; then
+                        disable_managed_swapfile
                         setup_disk_swapfile || true
                     fi
                 fi
@@ -1380,9 +1475,11 @@ else
         prompt_choice "Выберите режим подкачки (ОЗУ > 2 ГБ)" "1" MEM_CHOICE "1" "2" "3"
         case "$MEM_CHOICE" in
             1)
-                disable_managed_swapfile
-                if ! setup_native_zram; then
+                if setup_native_zram; then
+                    disable_managed_swapfile
+                else
                     if prompt_yes_no "Подключить вместо ZRAM дисковый Swap (/swapfile)?" "y"; then
+                        disable_managed_swapfile
                         setup_disk_swapfile || true
                     fi
                 fi
@@ -2220,7 +2317,10 @@ fi
 
 echo -e "${WHITE}${BOLD}--- ШАГ 7: Приватный DNS AdGuard Home (DoH) ---${NC}"
 DEFAULT_AGH_CHOICE="y"
-if [ "$INSTALL_MODE" = "2" ] && [ "$AGH_INSTALLED" -eq 0 ] && [ -z "$DETECTED_AGH_DOM" ]; then
+if [ "$TOTAL_RAM_MB" -lt 750 ] && [ "$AGH_INSTALLED" -eq 0 ]; then
+    DEFAULT_AGH_CHOICE="n"
+    warn "Micro-Profile (${TOTAL_RAM_MB} MB RAM): установка AdGuard Home при ОЗУ <= 512 МБ не рекомендуется (риск swap-thrashing)."
+elif [ "$INSTALL_MODE" = "2" ] && [ "$AGH_INSTALLED" -eq 0 ] && [ -z "$DETECTED_AGH_DOM" ]; then
     DEFAULT_AGH_CHOICE="n"
 fi
 
@@ -2413,10 +2513,10 @@ done
 ok "Системные утилиты установлены."
 
 mkdir -p /etc/systemd/journald.conf.d/
-cat << 'EOF' > /etc/systemd/journald.conf.d/00-volatile.conf.tmp
+cat << EOF > /etc/systemd/journald.conf.d/00-volatile.conf.tmp
 [Journal]
 Storage=volatile
-RuntimeMaxUse=16M
+RuntimeMaxUse=${JOURNALD_RUNTIME_MAX:-16M}
 RuntimeMaxFileSize=4M
 MaxRetentionSec=1day
 EOF
@@ -2468,21 +2568,14 @@ net.ipv4.tcp_congestion_control = bbr
 net.ipv4.tcp_syncookies = 1
 net.ipv4.ip_local_port_range = 1024 65535
 net.core.netdev_max_backlog = 100000
-net.core.somaxconn = 65535
-net.ipv4.tcp_max_syn_backlog = 65535
 net.ipv4.tcp_fin_timeout = 15
 net.ipv4.tcp_keepalive_time = 300
 net.ipv4.tcp_keepalive_intvl = 30
 net.ipv4.tcp_keepalive_probes = 5
-net.ipv4.tcp_max_tw_buckets = 524288
 net.ipv4.tcp_tw_reuse = 1
 net.ipv4.tcp_slow_start_after_idle = 0
-net.core.rmem_max = 67108864
-net.core.wmem_max = 67108864
 net.core.rmem_default = 131072
 net.core.wmem_default = 131072
-net.ipv4.tcp_rmem = 4096 87380 67108864
-net.ipv4.tcp_wmem = 4096 65536 67108864
 net.ipv4.udp_rmem_min = 8192
 net.ipv4.udp_wmem_min = 8192
 fs.file-max = 524288
@@ -2498,8 +2591,15 @@ fs.inotify.max_user_instances = 2048
 vm.dirty_ratio = 20
 vm.dirty_background_ratio = 10
 vm.vfs_cache_pressure = 100
-net.core.rps_sock_flow_entries = 32768
 EOF_BBR_SYSCTL
+        printf 'net.core.somaxconn = %s\n' "${SYSCTL_SOMAXCONN:-65535}"
+        printf 'net.ipv4.tcp_max_syn_backlog = %s\n' "${SYSCTL_SOMAXCONN:-65535}"
+        printf 'net.ipv4.tcp_max_tw_buckets = %s\n' "${SYSCTL_TW_BUCKETS:-524288}"
+        printf 'net.core.rmem_max = %s\n' "${SYSCTL_RMEM_MAX:-67108864}"
+        printf 'net.core.wmem_max = %s\n' "${SYSCTL_WMEM_MAX:-67108864}"
+        printf 'net.ipv4.tcp_rmem = %s\n' "${SYSCTL_TCP_RMEM:-4096 87380 67108864}"
+        printf 'net.ipv4.tcp_wmem = %s\n' "${SYSCTL_TCP_WMEM:-4096 65536 67108864}"
+        printf 'net.core.rps_sock_flow_entries = %s\n' "${SYSCTL_RPS_ENTRIES:-32768}"
         printf 'net.ipv4.udp_mem = %s\n' "${SYSCTL_UDP_MEM:-65536 131072 262144}"
         printf 'net.netfilter.nf_conntrack_max = %s\n' "${NF_CONNTRACK_MAX:-262144}"
     } >> /etc/sysctl.d/99-hardened-network.conf.tmp
@@ -2554,7 +2654,7 @@ if [ "${ENABLE_BBR_TUNING:-0}" -eq 1 ] && [ "${CPU_CORES:-1}" -gt 1 ]; then
         log "Настройка сквозной балансировки прерываний сетевой карты (RPS/RFS/XPS, маска: 0x$CPU_MASK)..."
         q_cnt=$({ find /sys/class/net/"$DEFAULT_IF"/queues -maxdepth 1 -type d -name "rx-*" 2>/dev/null || true; } | wc -l)
         [ "${q_cnt:-1}" -lt 1 ] && q_cnt=1
-        rfs_flow_val=$((32768 / q_cnt))
+        rfs_flow_val=$(( ${SYSCTL_RPS_ENTRIES:-32768} / q_cnt ))
         for f in /sys/class/net/"$DEFAULT_IF"/queues/rx-*/rps_cpus /sys/class/net/"$DEFAULT_IF"/queues/tx-*/xps_cpus; do
             if [ -e "$f" ]; then echo "$CPU_MASK" > "$f" 2>/dev/null || true; fi
         done
@@ -2571,7 +2671,7 @@ Wants=network-online.target
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/bin/bash -c 'q_cnt=\$({ find /sys/class/net/$DEFAULT_IF/queues -maxdepth 1 -type d -name "rx-*" 2>/dev/null || true; } | wc -l); [ "\$q_cnt" -lt 1 ] && q_cnt=1; flow_val=\$((32768 / q_cnt)); for f in /sys/class/net/$DEFAULT_IF/queues/rx-*/rps_cpus /sys/class/net/$DEFAULT_IF/queues/tx-*/xps_cpus; do [ -e "\$f" ] && echo "$CPU_MASK" > "\$f" || true; done; for f in /sys/class/net/$DEFAULT_IF/queues/rx-*/rps_flow_cnt; do [ -e "\$f" ] && echo "\$flow_val" > "\$f" || true; done'
+ExecStart=/bin/bash -c 'q_cnt=\$({ find /sys/class/net/$DEFAULT_IF/queues -maxdepth 1 -type d -name "rx-*" 2>/dev/null || true; } | wc -l); [ "\$q_cnt" -lt 1 ] && q_cnt=1; flow_val=\$((${SYSCTL_RPS_ENTRIES:-32768} / q_cnt)); for f in /sys/class/net/$DEFAULT_IF/queues/rx-*/rps_cpus /sys/class/net/$DEFAULT_IF/queues/tx-*/xps_cpus; do [ -e "\$f" ] && echo "$CPU_MASK" > "\$f" || true; done; for f in /sys/class/net/$DEFAULT_IF/queues/rx-*/rps_flow_cnt; do [ -e "\$f" ] && echo "\$flow_val" > "\$f" || true; done'
 
 [Install]
 WantedBy=multi-user.target
@@ -3648,7 +3748,7 @@ ${AGH_BIND_HOSTS}
   bootstrap_dns:
 ${AGH_BOOT_DNS}
   ratelimit: 0
-  cache_size: 8388608
+  cache_size: ${AGH_CACHE_SIZE:-8388608}
   cache_optimistic: true
   enable_dnssec: false
   use_http3_upstreams: true
@@ -3692,7 +3792,7 @@ EOF
         else
             ok "Предыдущие настройки AdGuard Home (/opt/AdGuardHome/AdGuardHome.yaml) сохранены с реконсиляцией."
             AGH_CID_ENV="${AGH_CLIENT_ID:-}" AGH_USER_ENV="${AGH_USER:-admin}" AGH_HASH_ENV="${AGH_PASS_HASH:-}" \
-            ENABLE_NAWG_ENV="${ENABLE_NATIVE_AWG:-0}" DISABLE_IPV6_ENV="${DISABLE_IPV6:-0}" AGH_RAM_TEL_ENV="${AGH_RAM_TELEMETRY:-0}" python3 - << 'EOF_AGH_YAML_AC'
+            ENABLE_NAWG_ENV="${ENABLE_NATIVE_AWG:-0}" DISABLE_IPV6_ENV="${DISABLE_IPV6:-0}" AGH_RAM_TEL_ENV="${AGH_RAM_TELEMETRY:-0}" AGH_CACHE_SIZE_ENV="${AGH_CACHE_SIZE:-8388608}" python3 - << 'EOF_AGH_YAML_AC'
 import os, re
 
 yaml_p = "/opt/AdGuardHome/AdGuardHome.yaml"
@@ -3980,7 +4080,7 @@ if merged_allowed:
 
 for dk, dv in {
     "upstream_mode": "parallel",
-    "cache_size": "8388608",
+    "cache_size": os.environ.get("AGH_CACHE_SIZE_ENV", "8388608"),
     "cache_optimistic": "true",
     "enable_dnssec": "false",
     "use_http3_upstreams": "true",
@@ -5374,7 +5474,7 @@ error_log /var/log/nginx/error.log warn;
 $MODULE_LOAD_LINE
 
 events {
-    worker_connections 65535;
+    worker_connections ${NGINX_WORKER_CONNS:-65535};
     multi_accept on;
     use epoll;
 }
@@ -8596,7 +8696,7 @@ if [ "${ENABLE_NATIVE_AWG:-0}" -eq 1 ]; then
         patch_amnezia_dkms_kernel_compat
         AWG_REG_VER=$(dkms status 2>/dev/null | awk -F'[/,:]' '/amneziawg/{gsub(/^[[:space:]]+|[[:space:]]+$/, "", $2); print $2; exit}' || true)
         if [ -n "$AWG_REG_VER" ] && [ "$AWG_MOD_V2_OK" -eq 1 ]; then
-            if dkms build -m amneziawg -v "$AWG_REG_VER" -k "$(uname -r)" >/dev/null 2>&1 && \
+            if MAKEFLAGS="${BUILD_MAKEFLAGS:-}" dkms build -m amneziawg -v "$AWG_REG_VER" -k "$(uname -r)" >/dev/null 2>&1 && \
                dkms install -m amneziawg -v "$AWG_REG_VER" -k "$(uname -r)" >/dev/null 2>&1; then
                 AWG_MOD_REBUILT=1
             fi
@@ -8635,7 +8735,7 @@ EOF_DKMS
                 chmod 0644 "$AWG_BUILD_DIR/dkms.conf" 2>/dev/null || true
                 patch_amnezia_dkms_kernel_compat
                 dkms add -m amneziawg -v 1.0.0 2>/dev/null || true
-                if dkms build -m amneziawg -v 1.0.0 -k "$(uname -r)" >/dev/null 2>&1; then
+                if MAKEFLAGS="${BUILD_MAKEFLAGS:-}" dkms build -m amneziawg -v 1.0.0 -k "$(uname -r)" >/dev/null 2>&1; then
                     if dkms install -m amneziawg -v 1.0.0 -k "$(uname -r)" >/dev/null 2>&1; then
                         AWG_MOD_REBUILT=1
                     fi
@@ -8655,7 +8755,7 @@ EOF_DKMS
             rm -rf "$TOOLS_BUILD_DIR"
             git_clone_with_mirror "https://github.com/amnezia-vpn/amneziawg-tools.git" "$TOOLS_BUILD_DIR" || true
             if [ -d "$TOOLS_BUILD_DIR/src" ]; then
-                if make -C "$TOOLS_BUILD_DIR/src" RUNSTATEDIR=/run >/tmp/awg_tools_build.log 2>&1 && \
+                if MAKEFLAGS="${BUILD_MAKEFLAGS:-}" make -C "$TOOLS_BUILD_DIR/src" RUNSTATEDIR=/run >/tmp/awg_tools_build.log 2>&1 && \
                    make -C "$TOOLS_BUILD_DIR/src" install \
                        PREFIX=/usr \
                        BINDIR=/usr/bin \
@@ -13767,27 +13867,35 @@ def run_local_checks(cfg: Cfg) -> List[Check]:
             return int(out_s.strip())
         return None
 
+    mem_mb = 1024
+    m_mem = re.search(r"^MemTotal:\s+(\d+)\s+kB", read_text_safe("/proc/meminfo"), re.M)
+    if m_mem:
+        mem_mb = int(m_mem.group(1)) // 1024
+    min_buf = 16777216 if mem_mb < 750 else 67108864
+    min_ct = 32768 if mem_mb < 750 else 131072
+
     rmem = sysctl_int("net.core.rmem_max") or 0
     wmem = sysctl_int("net.core.wmem_max") or 0
     tfo = sysctl_int("net.ipv4.tcp_fastopen") or 0
     ct_max = sysctl_int("net.netfilter.nf_conntrack_max") or 0
     mptcp_en = sysctl_int("net.mptcp.enabled")
     hl_issues: List[str] = []
-    if rmem < 67108864:
-        hl_issues.append(f"rmem_max={rmem}<67108864")
-    if wmem < 67108864:
-        hl_issues.append(f"wmem_max={wmem}<67108864")
+    if rmem < min_buf:
+        hl_issues.append(f"rmem_max={rmem}<{min_buf}")
+    if wmem < min_buf:
+        hl_issues.append(f"wmem_max={wmem}<{min_buf}")
     if tfo != 3:
         hl_issues.append(f"tcp_fastopen={tfo}!=3")
-    if ct_max < 131072:
-        hl_issues.append(f"nf_conntrack_max={ct_max}<131072")
+    if ct_max < min_ct:
+        hl_issues.append(f"nf_conntrack_max={ct_max}<{min_ct}")
     if mptcp_en is not None and mptcp_en != 0:
         hl_issues.append(f"net.mptcp.enabled={mptcp_en}!=0(риск_CVE-2026-98432)")
+    buf_label = "16MB Micro" if mem_mb < 750 else "64MB"
     items.append(
         Check(
             "L3-06",
             "L3. Ядро, DNS Leaks, SSH & Firewall",
-            "High-Load Tuning (буферы 64MB, TFO=3, conntrack) и MPTCP=0",
+            f"High-Load Tuning (буферы {buf_label}, TFO=3, conntrack) и MPTCP=0",
             "HIGH" if (mptcp_en is not None and mptcp_en != 0) else "MEDIUM",
             "FAIL" if (mptcp_en is not None and mptcp_en != 0) else ("WARN" if hl_issues else "PASS"),
             f"Отклонения: {hl_issues}"
