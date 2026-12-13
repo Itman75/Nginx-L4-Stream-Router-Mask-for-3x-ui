@@ -19,6 +19,7 @@ IFS=$'\n\t'
 # PATCH_STEP9_REALITL_APPLIED
 # PATCH_STEP10_ZRAM_RESTART_APPLIED
 # PATCH_STEP11_ZRAM1500_APPLIED
+# PATCH_STEP12_ROUTING_FIX_APPLIED
 umask 077
 
 export LC_ALL=C.UTF-8
@@ -7235,18 +7236,8 @@ routing_rules = [
 ]
 
 direct_dns_ips = ["127.0.0.1"]
-if enable_native_awg:
-    direct_dns_ips.append("10.9.0.1")
 if enable_agh:
     routing_rules.append({"ip": direct_dns_ips, "outboundTag": "direct", "port": "53", "ruleTag": "xui-dns-allow", "type": "field"})
-
-awg_subnets = []
-if enable_awg_v3:
-    awg_subnets.append("10.8.1.0/24")
-if enable_native_awg:
-    awg_subnets.append("10.9.0.0/24")
-if awg_subnets:
-    routing_rules.append({"source": awg_subnets, "outboundTag": "direct", "type": "field"})
 routing_rules.append({"ip": ["geoip:private"], "outboundTag": "blocked", "type": "field"})
 routing_rules.append({"outboundTag": "blocked", "protocol": ["bittorrent"], "type": "field"})
 
@@ -7304,7 +7295,8 @@ if existing_tpl_row and existing_tpl_row[0] and install_mode == "2":
         current_tpl = json.loads(existing_tpl_row[0])
         current_tpl["log"] = {"access": "none", "dnsLog": False, "error": "", "loglevel": "warning", "maskAddress": ""}
         routing = current_tpl.setdefault("routing", {})
-        routing["domainStrategy"] = "AsIs"
+        if not routing.get("domainStrategy"):
+            routing["domainStrategy"] = "AsIs"
         for ob in current_tpl.get("outbounds", []):
             if isinstance(ob, dict) and ob.get("tag") == "direct":
                 ob.pop("sendThrough", None)
@@ -7314,38 +7306,66 @@ if existing_tpl_row and existing_tpl_row[0] and install_mode == "2":
                 ob.setdefault("streamSettings", {}).setdefault("sockopt", {})["domainStrategy"] = "ForceIPv4"
         rules = routing.setdefault("rules", [])
         awg_cidr_set = {"10.8.1.0/24", "10.9.0.0/24"}
+        _matcher_keys = (
+            "domain", "ip", "port", "sourcePort", "network", "source", "sourceIP",
+            "user", "inboundTag", "protocol", "attrs", "vlessRoute", "process",
+        )
+        def _has_rule_cond(r_obj):
+            for mk in _matcher_keys:
+                mv = r_obj.get(mk)
+                if isinstance(mv, list):
+                    if any(str(x).strip() for x in mv):
+                        return True
+                elif isinstance(mv, dict):
+                    if mv:
+                        return True
+                elif mv is not None and str(mv).strip() != "":
+                    return True
+            return False
+
         cleaned_rules = []
-        has_awg_src_rule = False
         for r_item in rules:
-            if isinstance(r_item, dict) and r_item.get("outboundTag") == "direct" and not r_item.get("port"):
-                r_ips = r_item.get("ip")
-                if isinstance(r_ips, list) and r_ips and all(str(x) in awg_cidr_set for x in r_ips):
-                    r_item.pop("ip", None)
-                    if awg_subnets:
-                        r_item["source"] = awg_subnets
-                        has_awg_src_rule = True
-                    else:
-                        continue
-                r_srcs = r_item.get("source")
-                if isinstance(r_srcs, list) and r_srcs and all(str(x) in awg_cidr_set for x in r_srcs):
-                    if awg_subnets:
-                        r_item["source"] = awg_subnets
-                        has_awg_src_rule = True
-                    else:
-                        continue
+            if not isinstance(r_item, dict):
+                continue
+            if r_item.get("outboundTag") == "direct" and not r_item.get("port"):
+                for rk in ("ip", "source", "sourceIP"):
+                    r_vals = r_item.get(rk)
+                    if isinstance(r_vals, list):
+                        kept_vals = [x for x in r_vals if str(x).strip() not in awg_cidr_set]
+                        if kept_vals:
+                            r_item[rk] = kept_vals
+                        else:
+                            r_item.pop(rk, None)
+            if r_item.get("ruleTag") == "xui-dns-allow" and isinstance(r_item.get("ip"), list):
+                r_item["ip"] = [x for x in r_item["ip"] if str(x).strip() != "10.9.0.1"]
+            if r_item.get("type", "field") == "field" and not _has_rule_cond(r_item):
+                continue
             cleaned_rules.append(r_item)
-        if awg_subnets and not has_awg_src_rule:
-            cleaned_rules.insert(1 if cleaned_rules else 0, {"source": awg_subnets, "outboundTag": "direct", "type": "field"})
         rules = cleaned_rules
         if enable_agh:
             current_tpl["dns"] = dns_config
             rules = [r for r in rules if not (isinstance(r, dict) and r.get("ruleTag") == "xui-dns-allow")]
-            has_dns_rule = any(isinstance(r, dict) and ("127.0.0.1" in r.get("ip", []) and str(r.get("port")) == "53") for r in rules)
+            has_dns_rule = any(
+                isinstance(r, dict)
+                and isinstance(r.get("ip"), list)
+                and "127.0.0.1" in r["ip"]
+                and str(r.get("port", "")) == "53"
+                for r in rules
+            )
             if not has_dns_rule:
                 rules.insert(0, {"ip": direct_dns_ips, "outboundTag": "direct", "port": "53", "ruleTag": "xui-dns-allow", "type": "field"})
         else:
             current_tpl["dns"] = {}
-            rules = [r for r in rules if not (isinstance(r, dict) and (r.get("ruleTag") == "xui-dns-allow" or ("127.0.0.1" in r.get("ip", []) and str(r.get("port")) == "53")))]
+            rules = [
+                r for r in rules
+                if not (
+                    isinstance(r, dict)
+                    and (
+                        r.get("ruleTag") == "xui-dns-allow"
+                        or (isinstance(r.get("ip"), list) and "127.0.0.1" in r["ip"] and str(r.get("port", "")) == "53")
+                    )
+                )
+            ]
         routing["rules"] = rules
         cur.execute("UPDATE settings SET value = ? WHERE key = 'xrayTemplateConfig'", (json.dumps(current_tpl, ensure_ascii=False),))
     except Exception:
@@ -8685,12 +8705,17 @@ if os.path.exists(db_p):
         tpl = json.loads(row_tpl[0])
         rules = tpl.get("routing", {}).get("rules", [])
         new_r = []
+        _mkeys = ("domain", "ip", "port", "sourcePort", "network", "source", "sourceIP", "user", "inboundTag", "protocol", "attrs", "vlessRoute", "process")
         for r in rules:
             if isinstance(r, dict):
-                for k in ("ip", "source"):
+                for k in ("ip", "source", "sourceIP"):
                     if isinstance(r.get(k), list) and "10.8.1.0/24" in r[k]:
-                        r[k] = [x for x in r[k] if x != "10.8.1.0/24"]
-                if (r.get("ip") == [] and "ip" in r) or (r.get("source") == [] and "source" in r):
+                        kept = [x for x in r[k] if x != "10.8.1.0/24"]
+                        if kept:
+                            r[k] = kept
+                        else:
+                            r.pop(k, None)
+                if r.get("type", "field") == "field" and not any(bool(r.get(mk)) for mk in _mkeys):
                     continue
             new_r.append(r)
         tpl.setdefault("routing", {})["rules"] = new_r
@@ -8828,13 +8853,19 @@ if os.path.exists(db_p):
         tpl = json.loads(row_tpl[0])
         rules = tpl.get("routing", {}).get("rules", [])
         new_r = []
+        _mkeys = ("domain", "ip", "port", "sourcePort", "network", "source", "sourceIP", "user", "inboundTag", "protocol", "attrs", "vlessRoute", "process")
         for r in rules:
             if isinstance(r, dict):
-                for k in ("ip", "source"):
+                for k in ("ip", "source", "sourceIP"):
                     if isinstance(r.get(k), list) and any(x in ("10.9.0.0/24", "10.9.0.1") for x in r[k]):
-                        r[k] = [x for x in r[k] if x not in ("10.9.0.0/24", "10.9.0.1")]
+                        kept = [x for x in r[k] if x not in ("10.9.0.0/24", "10.9.0.1")]
+                        if kept:
+                            r[k] = kept
+                        else:
+                            r.pop(k, None)
                         changed = True
-                if (r.get("ip") == [] and "ip" in r) or (r.get("source") == [] and "source" in r):
+                if r.get("type", "field") == "field" and not any(bool(r.get(mk)) for mk in _mkeys):
+                    changed = True
                     continue
             new_r.append(r)
         tpl.setdefault("routing", {})["rules"] = new_r
@@ -13884,10 +13915,16 @@ def run_local_checks(cfg: Cfg) -> List[Check]:
             obs: Set[str] = {str(o.get("tag")) for o in xcfg.get("outbounds", []) if isinstance(o, dict) and o.get("tag")}
             if isinstance(xcfg.get("api"), dict) and xcfg["api"].get("tag"):
                 obs.add(str(xcfg["api"]["tag"]))
+            _mkeys_l1 = ("domain", "ip", "port", "sourcePort", "network", "source", "sourceIP", "user", "inboundTag", "protocol", "attrs", "vlessRoute", "process")
             orphans = [
                 r.get("outboundTag")
                 for r in xcfg.get("routing", {}).get("rules", [])
                 if isinstance(r, dict) and r.get("enabled", True) and r.get("outboundTag") and r.get("outboundTag") not in obs
+            ]
+            empty_rules = [
+                idx_r
+                for idx_r, r in enumerate(xcfg.get("routing", {}).get("rules", []))
+                if isinstance(r, dict) and r.get("enabled", True) and r.get("type", "field") == "field" and not any(bool(r.get(mk)) for mk in _mkeys_l1)
             ]
             dir_ob = next((o for o in xcfg.get("outbounds", []) if isinstance(o, dict) and o.get("tag") == "direct"), {})
             v4_ok = dir_ob.get("settings", {}).get("domainStrategy") in ("UseIPv4", "ForceIPv4")
@@ -13896,12 +13933,12 @@ def run_local_checks(cfg: Cfg) -> List[Check]:
                     "L1-06",
                     "L1. Стек Nginx 1.31.11+ & Xray v26.11.9",
                     "Целостность routing.rules и IPv4 Force в config.json",
-                    "MEDIUM",
-                    "WARN" if (orphans or not v4_ok) else "PASS",
-                    f"Осиротевшие outboundTag={orphans}, direct_v4={v4_ok}"
-                    if (orphans or not v4_ok)
-                    else "Все outboundTag валидны, direct outbound принудительно на UseIPv4/ForceIPv4.",
-                    "Удалите битые правила в xrayTemplateConfig.routing.rules" if orphans else "",
+                    "HIGH" if empty_rules else "MEDIUM",
+                    "FAIL" if empty_rules else ("WARN" if (orphans or not v4_ok) else "PASS"),
+                    f"Осиротевшие outboundTag={orphans}, пустые правила={empty_rules}, direct_v4={v4_ok}"
+                    if (orphans or empty_rules or not v4_ok)
+                    else "Все outboundTag валидны, пустых правил нет, direct outbound принудительно на UseIPv4/ForceIPv4.",
+                    "Удалите пустые/битые правила в xrayTemplateConfig.routing.rules" if (orphans or empty_rules) else "",
                     pub_title="Целостность Xray routing и ForceIPv4",
                 )
             )
