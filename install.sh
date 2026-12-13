@@ -20,6 +20,7 @@ IFS=$'\n\t'
 # PATCH_STEP10_ZRAM_RESTART_APPLIED
 # PATCH_STEP11_ZRAM1500_APPLIED
 # PATCH_STEP12_ROUTING_FIX_APPLIED
+# PATCH_INSTALL_STEAL_AGH_FILTER_APPLIED
 umask 077
 
 export LC_ALL=C.UTF-8
@@ -2184,10 +2185,16 @@ echo -e "${WHITE}${BOLD}--- ШАГ 4: Настройка протоколов м
 DETECTED_STEAL_PORT="45443"
 DETECTED_STEAL_DOM=""
 if [ -n "${EXISTING_DB_PATH:-}" ] && [ -f "$EXISTING_DB_PATH" ]; then
-    DB_STEAL_INFO=$(EXISTING_DB_PATH="$EXISTING_DB_PATH" PRIMARY_DOMAIN="$PRIMARY_DOMAIN" python3 - << 'EOF_DET_STEAL'
+    DB_STEAL_INFO=$(EXISTING_DB_PATH="$EXISTING_DB_PATH" PRIMARY_DOMAIN="$PRIMARY_DOMAIN" AGH_DOMAIN="${AGH_DOMAIN:-}" python3 - << 'EOF_DET_STEAL'
 import json, os, sqlite3
 db_p = os.environ.get("EXISTING_DB_PATH", "")
 p_dom = os.environ.get("PRIMARY_DOMAIN", "").strip().lower()
+a_dom = os.environ.get("AGH_DOMAIN", "").strip().lower()
+if not a_dom and os.path.exists("/etc/myprivatecloud/config.json"):
+    try:
+        a_dom = str(json.load(open("/etc/myprivatecloud/config.json", "r", encoding="utf-8")).get("agh_domain") or "").strip().lower()
+    except Exception:
+        pass
 port_out, dom_out = "", ""
 if db_p and os.path.exists(db_p):
     try:
@@ -2219,7 +2226,7 @@ if db_p and os.path.exists(db_p):
                     port_out = str(p)
                 for s in rs.get("serverNames", []):
                     s_clean = str(s).strip().lower()
-                    if s_clean and s_clean != p_dom and not dom_out:
+                    if s_clean and s_clean not in (p_dom, a_dom) and not dom_out:
                         dom_out = s_clean
         conn.close()
     except Exception:
@@ -7087,7 +7094,7 @@ export ENABLE_CLASSIC CLASSIC_CONFIG_DATA ENABLE_HY2 HY2_PORT ENABLE_AWG_V3 AWG_
 export ADMIN_USER ADMIN_PASS
 PRIMARY_CERT_DIR=$(get_ssl_cert_dir "$PRIMARY_DOMAIN")
 export SSL_BASE_DIR PRIMARY_CERT_DIR VLESS_DECRYPTION VLESS_ENCRYPTION MIGRATE_FORCE_MLKEM
-export STEAL_DOMAINS_STR="${STEAL_DOMAINS[*]:-}" INSTALL_MODE ENABLE_AGH GEO_PROFILE
+export STEAL_DOMAINS_STR="${STEAL_DOMAINS[*]:-}" INSTALL_MODE ENABLE_AGH AGH_DOMAIN GEO_PROFILE
 
 python3 - << 'EOF_PY_STAGE1'
 # -*- coding: utf-8 -*-
@@ -7509,15 +7516,19 @@ def register_or_get_inbound(ctx, port, proto, tag, remark, s_obj_def, st_obj_def
             if not rs.get("minClientVer"):
                 rs["minClientVer"] = "0.0.0"
                 st_mutated = True
+            _is_steal_ib = ("in-steal" in tag.lower()) or (str(rs.get("dest", rs.get("target", ""))).strip() == "127.0.0.1:9443")
             if rs.get("dest") != "127.0.0.1:9443" and "in-steal" in tag:
                 rs["dest"] = "127.0.0.1:9443"
                 rs["target"] = "127.0.0.1:9443"
                 rs["xver"] = 1
                 st_mutated = True
+            _reserved_steal = {d for d in (domain.lower(), str(ctx.get("agh_domain") or "").strip().lower()) if d}
             cur_snames = [str(x).strip().lower() for x in rs.get("serverNames", []) if str(x).strip()]
+            if _is_steal_ib and _reserved_steal:
+                cur_snames = [x for x in cur_snames if x not in _reserved_steal]
             def_snames = [str(x).strip().lower() for x in st_obj_def.get("realitySettings", {}).get("serverNames", []) if str(x).strip()]
             for _sn in def_snames:
-                if _sn not in cur_snames:
+                if _sn not in cur_snames and (not _is_steal_ib or _sn not in _reserved_steal):
                     cur_snames.append(_sn)
             if cur_snames and cur_snames != rs.get("serverNames", []):
                 rs["serverNames"] = cur_snames
@@ -7526,12 +7537,15 @@ def register_or_get_inbound(ctx, port, proto, tag, remark, s_obj_def, st_obj_def
                 rs_set["serverName"] = cur_snames[0]
                 st_mutated = True
             if "externalProxy" in cur_st and isinstance(cur_st["externalProxy"], list):
-                _is_steal_ep = ("in-steal" in tag.lower()) or (str(rs.get("dest", rs.get("target", ""))).strip() == "127.0.0.1:9443")
-                _target_ep_dest = (cur_snames[0] if cur_snames else domain) if _is_steal_ep else domain
+                _target_ep_dest = (cur_snames[0] if cur_snames else domain) if _is_steal_ib else domain
                 for _ep in cur_st["externalProxy"]:
-                    if isinstance(_ep, dict) and _ep.get("dest") != _target_ep_dest:
-                        _ep["dest"] = _target_ep_dest
-                        st_mutated = True
+                    if isinstance(_ep, dict):
+                        if _ep.get("dest") != _target_ep_dest:
+                            _ep["dest"] = _target_ep_dest
+                            st_mutated = True
+                        if _is_steal_ib and cur_snames and str(_ep.get("sni") or "").strip().lower() in _reserved_steal:
+                            _ep["sni"] = cur_snames[0]
+                            st_mutated = True
             if "tcpSettings" in cur_st:
                 if not cur_st["tcpSettings"].get("acceptProxyProtocol"):
                     cur_st["tcpSettings"]["acceptProxyProtocol"] = True
@@ -7800,7 +7814,8 @@ ctx = {
     "vless_dekey": vless_dekey, "vless_enkey": vless_enkey,
     "active_inbound_ids": active_inbound_ids,
     "new_inbound_ids": new_inbound_ids,
-    "panel_guid": panel_guid
+    "panel_guid": panel_guid,
+    "agh_domain": os.environ.get("AGH_DOMAIN", "").strip().lower()
 }
 
 ib1_id = None
@@ -8568,7 +8583,12 @@ elif install_mode == "2":
             if existing_h:
                 for h_row in existing_h:
                     gid_keep = h_row[2] if (h_row[2] and str(h_row[2]).strip()) else str(uuid.uuid4())
-                    target_sni = h_row[1] if (h_row[1] and h_row[1].strip()) else rs_sni
+                    _agh_dom_l = os.environ.get("AGH_DOMAIN", "").strip().lower()
+                    _raw_hsni = h_row[1].strip() if (h_row[1] and h_row[1].strip()) else ""
+                    if is_steal_ib and _raw_hsni.lower() in {d for d in (domain.lower(), _agh_dom_l) if d}:
+                        target_sni = rs_sni
+                    else:
+                        target_sni = _raw_hsni or rs_sni
                     target_addr = (target_sni or domain) if is_steal_ib else domain
                     _upd_host(h_row[0], {"group_id": gid_keep, "address": target_addr, "port": target_port, "sni": target_sni})
             else:
