@@ -147,7 +147,7 @@ flowchart TD
 
 * **VLESS xHTTP (`in-xhttp-stream`):**
   * работает строго по HTTP/2 (`POST`-запросы, остальные методы получают `404`), с отключённой буферизацией и пулом постоянных соединений Nginx (`keepalive 32`);
-  * постквантовая пара ключей (`decryption` / `encryption`) генерируется командой `$XRAY_BIN vlessenc` (алгоритм **ML-KEM-768**), включено мультиплексирование `xmux` (`maxConnections: "1-3"`, `hKeepAlivePeriod: 3000`) и обфускация длины заголовком `X-Amz-Meta-Trace` (`120–1120` байт);
+  * постквантовая пара ключей (`decryption` / `encryption`) генерируется командой `$XRAY_BIN vlessenc` (алгоритм **ML-KEM-768**), включено мультиплексирование `xmux` (`maxConnections: "2-3"`, `hKeepAlivePeriod: 3000`) и обфускация длины заголовком `X-Amz-Meta-Trace` (`120–1120` байт);
   * в клиентской ссылке фиксируются `alpn: ["h2"]` и отпечаток `firefox`.
   * *Примечание по внешнему TLS Nginx:* гибридная кривая `X25519MLKEM768` на уровне самого Nginx активируется автоматически при системном **OpenSSL 3.5+** (Debian 13 / Ubuntu 26.04+). На Ubuntu 24.04 (`OpenSSL 3.0.13`) Nginx работает с `X25519`, а постквантовый туннель VLESS `ML-KEM-768` внутри Xray работает полностью независимо от версии OpenSSL в системе.
 * **VLESS Steal-Oneself REALITY (`in-steal-reality`):** маскируется под ваш собственный поддомен (например, `cdn.yourdomain.online`); посторонний трафик прозрачно перенаправляется на локальный Nginx (`127.0.0.1:9443`).
@@ -513,7 +513,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/Itman75/Nginx-L4-Stream-Rout
       "xPaddingKey": "X-Amz-Meta-Trace",
       "xmux": {
         "maxConcurrency": "0",
-        "maxConnections": "1-3",
+        "maxConnections": "2-3",
         "cMaxReuseTimes": "150-300",
         "hMaxRequestTimes": "300-500",
         "hMaxReusableSecs": "900-1800",
