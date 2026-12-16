@@ -45,14 +45,15 @@
 
 1. **TCP-контур (`80/tcp` и `443/tcp`):**
    * **Порт `80/tcp`:** используется только для автоматического получения сертификатов Let's Encrypt (`/.well-known/acme-challenge/`). Запросы к основному домену перенаправляются на HTTPS (`301`), все остальные обращения сбрасываются без ответа (`return 444`).
-   * **Порт `443/tcp` (маршрутизатор Nginx Stream):** анализирует имя сервера (SNI) ещё до расшифровки TLS и без задержки отправляет трафик по нужному адресу:
+   * **Порт `443/tcp` (маршрутизатор Nginx Stream):** анализирует имя сервера (SNI) ещё до расшифровки TLS и с адаптивным `proxy_buffer_size` отправляет трафик по нужному адресу:
      * случайный мусор и обычный HTTP на порту `443` сбрасываются в `nginx-drop.sock`;
      * запросы к основному домену и поддомену AdGuard Home уходят во внутренний HTTPS-сервер Nginx (`/dev/shm/nginx-http.sock`);
      * трафик поддомена Steal-REALITY (`cdn.yourdomain.online`) идёт в Xray (`127.0.0.1:45443`), а при несовпадении ключей возвращается на резервный сайт Nginx (`127.0.0.1:9443`, каталог `/var/www/steal`);
      * трафик с внешним SNI Classic REALITY идёт в Xray (`127.0.0.1:46443`);
-     * обращения напрямую по IP, без SNI или с чужим доменом отклоняются разрывом TLS-рукопожатия (`ssl_reject_handshake on`).
+     * обращения напрямую по IP, без SNI или с чужим доменом отклоняются разрывом TLS-рукопожатия (`ssl_reject_handshake on`);
+     * неизвестные пути на основном домене проходят фазу `PREACCESS` (`limit_req zone=scan burst=3 nodelay`) перед `try_files /.__mpc_404__ =404;` — при переборе отдаётся `429` с нейтральным телом `/404.html`.
 
-2. **UDP-контур (выделенные порты):**
+2. **UDP-контур (выделенные IPv4-порты):**
    * **Hysteria 2 (`40443/udp`):** работает по протоколу QUIC (TLS 1.3), при обычном HTTP-обращении маскируется через локальную заглушку `127.0.0.1:8088`.
    * **Нативный AmneziaWG (`41443/udp`, интерфейс `awg0`):** работает на уровне ядра Linux (подсеть `10.9.0.0/24`).
    * **3X-UI AmneziaWG v3.2 (`42443/udp`):** встроенный туннель внутри 3X-UI (подсеть `10.8.1.0/24`).
@@ -60,7 +61,7 @@
 ```mermaid
 flowchart TD
     ClientTCP["Входящий TCP трафик"] -->|80 / 443 tcp| NginxL4["Nginx L4 Stream (:443 reuseport)"]
-    ClientUDP["Входящий UDP трафик"] -->|40443 / 41443 / 42443 udp| UFW["UFW (v4/v6) + NAT / MSS Clamping"]
+    ClientUDP["Входящий UDP трафик"] -->|40443 / 41443 / 42443 udp| UFW["UFW (IPv4 UDP) + NAT / MSS Clamping"]
 
     subgraph TCP_Plane ["TCP-контур (порты 80 и 443)"]
         P80["Порт :80"] -->|ACME HTTP-01| Webroot["/.well-known/acme-challenge/"]
@@ -84,6 +85,7 @@ flowchart TD
         NginxL7 -->|"URI: /my-post-key/"| SubSrv["Подписки 3X-UI :55443"]
         NginxL7 -->|"URI: /Stream-One-Path/ (POST)"| Xhttp["Xray VLESS xHTTP :50443"]
         NginxL7 -->|"SNI: dns.* (/dns-query/ClientID)"| AGH["AdGuard Home :3000 / :53"]
+        NginxL7 -->|"Прочие URI"| ScanLimit["limit_req zone=scan -> 429 / 404"]
     end
 
     subgraph UDP_Plane ["UDP-контур"]
@@ -114,12 +116,11 @@ flowchart TD
 | **Xray API / Метрики** | `127.0.0.1:62789` / `:11111` | Только локально | Служебное управление и статистика трафика |
 | **AdGuard Home Web** | `127.0.0.1:3000` | Только локально | Панель AGH (открывается только после входа через SSO) |
 | **AdGuard Home DNS** | `127.0.0.1:53`, `10.9.0.1:53` | Loopback / `awg0` | Системный DNS сервера и DNS для клиентов `awg0` |
-| **Hysteria 2** | `40443/udp` | Открыт | QUIC-туннель (TLS 1.3, `h3`) |
-| **Kernel AmneziaWG** | `41443/udp` (`awg0`) | Открыт | Ядерный AmneziaWG (`10.9.0.0/24`) |
-| **3X-UI AmneziaWG v3.2** | `42443/udp` | Открыт | Встроенный инбаунд AWG v3.2 (`10.8.1.0/24`) |
+| **Hysteria 2** | `40443/udp` | Открыт (IPv4) | QUIC-туннель (TLS 1.3, `h3`) |
+| **Kernel AmneziaWG** | `41443/udp` (`awg0`) | Открыт (IPv4) | Ядерный AmneziaWG (`10.9.0.0/24`) |
+| **3X-UI AmneziaWG v3.2** | `42443/udp` | Открыт (IPv4) | Встроенный инбаунд AWG v3.2 (`10.8.1.0/24`) |
 
 ---
-
 ## 3. Чистая установка и безопасное обновление
 
 ### Режим 1: Чистая установка (`Clean Install`)
