@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # ==============================================================================
-# Production AutoSetup Monoscript: Hardened Master Engine v4.1 MyPrivateCloud Ultra
+# Production AutoSetup Monoscript: Hardened Master Engine v4.2 MyPrivateCloud Ultra
 # Architecture: Single-IP Ultra Enhanced + Native Kernel AmneziaWG (Bare-Metal)
 # Zero-Leak Frontend: My Private Cloud SSO Hub + Modular WebCrypto Plane
 # ==============================================================================
@@ -21,6 +21,11 @@ IFS=$'\n\t'
 # PATCH_STEP11_ZRAM1500_APPLIED
 # PATCH_STEP12_ROUTING_FIX_APPLIED
 # PATCH_INSTALL_STEAL_AGH_FILTER_APPLIED
+# PATCH_STEP16_XHTTP_H2_SPEED_APPLIED
+# PATCH_STEP17_R406_L101_APPLIED
+# PATCH_STEP14_SAFE_SNI_APPLIED
+# PATCH_STEP15_MULTINODE_TAG_APPLIED
+# PATCH_AUDIT_V41_1_APPLIED
 umask 077
 
 export LC_ALL=C.UTF-8
@@ -49,7 +54,8 @@ NC='\033[0m'
 log()  { echo -e "${CYAN}[+]${NC} $*"; }
 ok()   { echo -e "${GREEN}[OK]${NC} $*"; }
 warn() { echo -e "${YELLOW}[!]${NC} $*"; }
-die()  { echo -e "${RED}[X] $* (строка: ${BASH_LINENO[0]:-?})${NC}" >&2; exit 1; }
+DIE_PRINTED=0
+die()  { DIE_PRINTED=1; echo -e "${RED}[X] $* (строка: ${BASH_LINENO[0]:-?})${NC}" >&2; exit 1; }
 
 ROLLBACK_ACTIVE=0
 NGINX_PKG_REMOVED=0
@@ -66,7 +72,7 @@ XUI_PRE_BAK="${WORK_RUN_DIR}/xui_pre_phase3.db"
 
 # shellcheck disable=SC2317
 cleanup() {
-    local exit_code=$?
+    local exit_code=${2:-$?}
     trap - ERR EXIT INT TERM
     if [ "$exit_code" -ne 0 ] && [ "${ROLLBACK_ACTIVE:-0}" -eq 1 ]; then
         echo -e "\n${YELLOW}[!] Обнаружен сбой. Выполняется автоматический откат из временных снимков...${NC}" >&2
@@ -91,6 +97,7 @@ cleanup() {
         if [ -f /usr/local/x-ui/x-ui.pre_upd.bak ]; then
             mv -f /usr/local/x-ui/x-ui.pre_upd.bak /usr/local/x-ui/x-ui 2>/dev/null || true
             chmod 0755 /usr/local/x-ui/x-ui 2>/dev/null || true
+            systemctl start x-ui 2>/dev/null || true
         fi
         if [ -f "${XUI_PRE_BAK:-}" ] && [ -n "${DB_PATH:-}" ]; then
             systemctl stop x-ui 2>/dev/null || true
@@ -110,16 +117,18 @@ cleanup() {
     if [ "$exit_code" -eq 0 ] || [ "${NGINX_PKG_REMOVED:-0}" -eq 0 ] || command -v nginx >/dev/null 2>&1; then
         rm -rf "${NGINX_PRE_BAK:-}" "${WORK_RUN_DIR:-}" 2>/dev/null || true
     fi
-    if [ "$exit_code" -ne 0 ]; then
+    if [ "$exit_code" -ne 0 ] && [ "${DIE_PRINTED:-0}" -eq 0 ]; then
         echo -e "\n${RED}[X] Скрипт аварийно прерван на строке ${1:-unknown} (код: ${exit_code}).${NC}" >&2
     fi
     exit "$exit_code"
 }
-trap 'cleanup $LINENO' ERR EXIT INT TERM
+trap 'cleanup $LINENO' ERR EXIT
+trap 'cleanup $LINENO 130' INT
+trap 'cleanup $LINENO 143' TERM
 
 clear 2>/dev/null || true
 echo -e "${CYAN}=====================================================================${NC}"
-echo -e "${GREEN}  Hardened Master Engine v4.1 (MyPrivateCloud Ultra + Native AmneziaWG)  ${NC}"
+echo -e "${GREEN}  Hardened Master Engine v4.2 (MyPrivateCloud Ultra + Native AmneziaWG)  ${NC}"
 echo -e "${CYAN}   Clean Setup / Safe Migration + Nginx L4                              ${NC}"
 echo -e "${WHITE}  Xray Core v26.11.9 Pinned + Nginx 1.31.11+ + H2 xHTTP + ML-KEM-768    ${NC}"
 echo -e "${WHITE}  UDP Defaults: Hy2 (:40443), AWG Native (:41443), AWG v3 (:42443)       ${NC}"
@@ -304,6 +313,15 @@ SYSCTL_TW_BUCKETS="524288"
 SYSCTL_RPS_ENTRIES="32768"
 JOURNALD_RUNTIME_MAX="16M"
 NGINX_WORKER_CONNS="65535"
+NGINX_H2_RECV_BUF="1m"
+NGINX_H2_PREREAD="512k"
+NGINX_H2_CHUNK="64k"
+NGINX_XHTTP_BUF="64k"
+NGINX_XHTTP_BUFS="8 64k"
+NGINX_XHTTP_BUSY="128k"
+NGINX_XHTTP_BODY_BUF="512k"
+NGINX_STREAM_BUF="64k"
+NGINX_XHTTP_KEEPALIVE="64"
 AGH_CACHE_SIZE="8388608"
 BUILD_MAKEFLAGS=""
 
@@ -320,6 +338,15 @@ if [ "$TOTAL_RAM_MB" -lt 750 ]; then
     NF_CONNTRACK_MAX="32768"
     JOURNALD_RUNTIME_MAX="8M"
     NGINX_WORKER_CONNS="16384"
+    NGINX_H2_RECV_BUF="512k"
+    NGINX_H2_PREREAD="256k"
+    NGINX_H2_CHUNK="32k"
+    NGINX_XHTTP_BUF="32k"
+    NGINX_XHTTP_BUFS="8 32k"
+    NGINX_XHTTP_BUSY="64k"
+    NGINX_XHTTP_BODY_BUF="256k"
+    NGINX_STREAM_BUF="32k"
+    NGINX_XHTTP_KEEPALIVE="32"
     AGH_CACHE_SIZE="2097152"
     BUILD_MAKEFLAGS="-j1"
     XUI_GOMEMLIMIT="75MiB"
@@ -378,6 +405,15 @@ elif [ "$TOTAL_RAM_MB" -lt 7500 ]; then
     AGH_MEM_HIGH="650M"
     AGH_MEM_MAX="850M"
     FASTAPI_MEM_HIGH="150M"
+    NGINX_H2_RECV_BUF="2m"
+    NGINX_H2_PREREAD="1m"
+    NGINX_H2_CHUNK="64k"
+    NGINX_XHTTP_BUF="128k"
+    NGINX_XHTTP_BUFS="8 128k"
+    NGINX_XHTTP_BUSY="256k"
+    NGINX_XHTTP_BODY_BUF="1m"
+    NGINX_STREAM_BUF="128k"
+    NGINX_XHTTP_KEEPALIVE="128"
     AGH_TMPFS_SIZE="64M"
     FASTAPI_MEM_MAX="250M"
     FASTAPI_WORKERS="1"
@@ -393,6 +429,15 @@ else
     AGH_MEM_HIGH="1024M"
     AGH_MEM_MAX="1280M"
     FASTAPI_MEM_HIGH="180M"
+    NGINX_H2_RECV_BUF="2m"
+    NGINX_H2_PREREAD="1m"
+    NGINX_H2_CHUNK="64k"
+    NGINX_XHTTP_BUF="128k"
+    NGINX_XHTTP_BUFS="8 128k"
+    NGINX_XHTTP_BUSY="256k"
+    NGINX_XHTTP_BODY_BUF="1m"
+    NGINX_STREAM_BUF="128k"
+    NGINX_XHTTP_KEEPALIVE="128"
     AGH_TMPFS_SIZE="64M"
     FASTAPI_MEM_MAX="280M"
     FASTAPI_WORKERS="1"
@@ -654,6 +699,14 @@ is_tcp_port_free() {
             if ss -tlnp 2>/dev/null | awk -v port="$p" '$4 ~ (":" port "$") && $0 !~ /sshd/ {f=1} END {exit !f}'; then
                 return 1
             fi
+        elif [ "$mode" = "xui_panel" ]; then
+            if ss -tlnp 2>/dev/null | awk -v port="$p" '$4 ~ (":" port "$") && $0 !~ /("x-ui"|nginx|AdGuardHome|uvicorn)/ {f=1} END {exit !f}'; then
+                return 1
+            fi
+        elif [ "$mode" = "xray" ]; then
+            if ss -tlnp 2>/dev/null | awk -v port="$p" '$4 ~ (":" port "$") && $0 !~ /(xray|nginx|AdGuardHome|uvicorn)/ {f=1} END {exit !f}'; then
+                return 1
+            fi
         else
             if ss -tlnp 2>/dev/null | awk -v port="$p" '$4 ~ (":" port "$") && $0 !~ /(x-ui|xray|nginx|AdGuardHome|uvicorn)/ {f=1} END {exit !f}'; then
                 return 1
@@ -701,13 +754,14 @@ prompt_tcp_port() {
     local prompt_text="$1"
     local default_val="$2"
     local var_name="$3"
+    local mode="${4:-}"
     local input_val=""
     local p_val=""
     while true; do
         echo -en "${prompt_text} [${GREEN}${default_val}${NC}]: "
         read -r input_val
         p_val=$(echo "${input_val:-$default_val}" | tr -d '[:space:]')
-        if validate_port "$p_val" && is_tcp_port_free "$p_val"; then
+        if validate_port "$p_val" && is_tcp_port_free "$p_val" "$mode"; then
             declare -g "$var_name=$p_val"
             USED_TCP_PORTS_REG+=("$p_val")
             return 0
@@ -931,16 +985,18 @@ if [ -n "${SSH_CONNECTION:-}" ]; then
     SSH_ACTIVE_PORT=$(echo "$SSH_CONNECTION" | awk '{print $4}')
 fi
 if [ -z "$SSH_ACTIVE_PORT" ] || ! validate_ssh_port "$SSH_ACTIVE_PORT"; then
+    if systemctl is-active --quiet ssh.socket 2>/dev/null || systemctl is-enabled --quiet ssh.socket 2>/dev/null; then
+        SSH_ACTIVE_PORT=$(systemctl show ssh.socket -p Listen --value 2>/dev/null | sed -nE 's/.*:([0-9]+).*/\1/p' | head -n1 || echo "")
+    fi
+fi
+if [ -z "$SSH_ACTIVE_PORT" ] || ! validate_ssh_port "$SSH_ACTIVE_PORT"; then
+    SSH_ACTIVE_PORT=$(ss -tlnp 2>/dev/null | grep -E 'sshd|"ssh"' | grep -vE '127\.0\.0\.1|::1' | awk '{print $4}' | sed -nE 's/.*:([0-9]+)$/\1/p' | grep -vE '^60[0-9]{2}$' | sort -n | tail -n1 || echo "")
+fi
+if [ -z "$SSH_ACTIVE_PORT" ] || ! validate_ssh_port "$SSH_ACTIVE_PORT"; then
     if [ -x /usr/sbin/sshd ]; then
         mkdir -p /run/sshd 2>/dev/null || true
         SSH_ACTIVE_PORT=$(/usr/sbin/sshd -T 2>/dev/null | awk '/^port[[:space:]]+/ {print $2; exit}' || echo "")
     fi
-fi
-if [ -z "$SSH_ACTIVE_PORT" ] || ! validate_ssh_port "$SSH_ACTIVE_PORT"; then
-    SSH_ACTIVE_PORT=$(systemctl show ssh.socket -p Listen --value 2>/dev/null | sed -E 's/.*:([0-9]+).*/\1/' | head -n1 || echo "")
-fi
-if [ -z "$SSH_ACTIVE_PORT" ] || ! validate_ssh_port "$SSH_ACTIVE_PORT"; then
-    SSH_ACTIVE_PORT=$(ss -tlnp 2>/dev/null | grep -E 'sshd|ssh' | grep -vE '127\.0\.0\.1|::1' | awk '{print $4}' | sed -E 's/.*:([0-9]+)$/\1/' | grep -vE '^60[0-9]{2}$' | sort -n | tail -n1 || echo "")
 fi
 if [ -z "$SSH_ACTIVE_PORT" ] || ! validate_ssh_port "$SSH_ACTIVE_PORT"; then
     SSH_ACTIVE_PORT="22"
@@ -1005,12 +1061,12 @@ download_asset() {
 }
 
 benchmark_sni() {
-    # Исключены отечественные домены (SNI/ASN-мисматч) и www.microsoft.com (сертификат >8192B в Xray #6356)
-    local candidates=("gateway.icloud.com" "swdist.apple.com" "dl.google.com" "addons.mozilla.org" "www.samsung.com" "www.nvidia.com")
-    local best_sni="gateway.icloud.com"
+    # Исключены зоны .ru/.ir/.cn, массовые техногиганты (apple/icloud/google/microsoft/nvidia/samsung) и Cloudflare
+    local candidates=("www.tixeo.com" "meet.opentalk.eu" "kmeet.infomaniak.com" "app.alfaview.com")
+    local best_sni="www.tixeo.com"
     local min_rtt=999999
 
-    echo -e "${CYAN}[+] Тестирование глобальных доверенных SNI для Classic REALITY...${NC}" >&2
+    echo -e "${CYAN}[+] Тестирование европейских B2B/ВКС SNI для Classic REALITY...${NC}" >&2
     for sni in "${candidates[@]}"; do
         local rtt=""
         local is_valid=0
@@ -1192,7 +1248,7 @@ with open(csv_p, "r", encoding="utf-8", errors="ignore") as fh:
             continue
         if not dom or "*" in dom or not fqdn_re.match(dom):
             continue
-        if dom in excl or any(dom.endswith("." + s) or dom == s for s in ddns_sfx):
+        if dom in excl or dom.endswith((".ru", ".ir", ".cn")) or any(dom.endswith("." + s) or dom == s for s in ddns_sfx):
             continue
         if any(kw in dom for kw in noise_kws):
             continue
@@ -1363,6 +1419,7 @@ echo -e "\n${WHITE}${BOLD}--- ВЫБОР СЕТЕВОГО ПРОФИЛЯ РАЗ�
 echo -e "  1) ${GREEN}[RU] Сервер в РФ${NC} (Яндекс DNS 77.88.8.8, CDN-зеркала, DoH over TCP)"
 echo -e "  2) ${GREEN}[EU/World] Зарубежный сервер${NC} (Cloudflare DNS, прямой GitHub, DoQ)"
 prompt_choice "Выберите сетевой профиль" "$DEFAULT_GEO_PROFILE" GEO_PROFILE "1" "2"
+export GEO_PROFILE
 
 save_resolv_backup
 if [ "$GEO_PROFILE" = "1" ]; then
@@ -1522,6 +1579,12 @@ setup_native_zram() {
     [ "$zram_mb" -lt 512 ] && zram_mb=512
     [ "$zram_mb" -gt 4096 ] && zram_mb=4096
 
+    for _zsvc in zramswap.service systemd-zram-setup@zram0.service; do
+        if systemctl list-unit-files "$_zsvc" >/dev/null 2>&1; then
+            systemctl stop "$_zsvc" >/dev/null 2>&1 || true
+            systemctl mask "$_zsvc" >/dev/null 2>&1 || true
+        fi
+    done
     modprobe zram num_devices=1 2>/dev/null || modprobe zram 2>/dev/null || true
     if command -v udevadm >/dev/null 2>&1; then
         udevadm settle --timeout=5 2>/dev/null || true
@@ -1824,6 +1887,11 @@ if [ "$PRE_UPD_CHOICE" = "1" ] || [ "$PRE_UPD_CHOICE" = "2" ]; then
         fi
         DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get -o DPkg::Lock::Timeout=120 update -q
         if dpkg -s amneziawg-dkms >/dev/null 2>&1; then
+            DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get -o DPkg::Lock::Timeout=120 install -y -q "linux-headers-$(uname -r)" 2>/dev/null || true
+            _hwe_img=$(dpkg-query -W -f='${Package} ${Status}\n' 'linux-image-generic-hwe-*' 2>/dev/null | awk '/install ok installed/{print $1; exit}' || true)
+            if [ -n "$_hwe_img" ]; then
+                DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get -o DPkg::Lock::Timeout=120 install -y -q "${_hwe_img/linux-image-/linux-headers-}" 2>/dev/null || true
+            fi
             if dpkg-query -W -f='${Status}' linux-image-generic 2>/dev/null | grep -q "install ok installed"; then
                 DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get -o DPkg::Lock::Timeout=120 install -y -q linux-headers-generic 2>/dev/null || true
             elif dpkg-query -W -f='${Status}' linux-image-cloud-amd64 2>/dev/null | grep -q "install ok installed" || [[ "$(uname -r)" == *"-cloud-amd64" ]]; then
@@ -2151,12 +2219,12 @@ if [ -n "$EXISTING_DB_PATH" ]; then
     fi
 fi
 
-prompt_tcp_port "Внутренний локальный порт панели 3X-UI" "${DETECTED_PANEL_PORT:-10443}" PANEL_PORT
+prompt_tcp_port "Внутренний локальный порт панели 3X-UI" "${DETECTED_PANEL_PORT:-10443}" PANEL_PORT "xui_panel"
 prompt_path "Секретный URI-путь к веб-панели (например: my-3x-panel)" "${DETECTED_PANEL_PATH:-my-3x-panel}" RAW_PATH
 PANEL_PATH="/${RAW_PATH#/}"
 PANEL_PATH="${PANEL_PATH%/}/"
 
-prompt_tcp_port "Внутренний порт сервера подписок 3X-UI" "${DETECTED_SUB_PORT:-55443}" SUB_PORT
+prompt_tcp_port "Внутренний порт сервера подписок 3X-UI" "${DETECTED_SUB_PORT:-55443}" SUB_PORT "xui_panel"
 while true; do
     prompt_path "Секретный URI-путь подписок (например: my-post-key)" "${DETECTED_SUB_PATH:-my-post-key}" RAW_SUB_PATH
     SUB_PATH="/${RAW_SUB_PATH#/}"
@@ -2173,7 +2241,14 @@ SUB_CLASH_PATH="${SUB_PATH}sub-clash/"
 ADMIN_USER="admin"
 ADMIN_PASS=""
 if [ "$INSTALL_MODE" = "1" ]; then
-    prompt_default "Логин администратора панели 3X-UI" "admin" ADMIN_USER
+    while true; do
+        prompt_default "Логин администратора панели 3X-UI" "admin" ADMIN_USER
+        ADMIN_USER=$(echo "$ADMIN_USER" | tr -d '[:space:]')
+        if [[ "$ADMIN_USER" =~ ^[a-zA-Z0-9._-]+$ ]]; then
+            break
+        fi
+        warn "Некорректный логин '$ADMIN_USER'. Допустимы латиница, цифры, '.', '_' и '-'."
+    done
     DEFAULT_XP="3X_$(openssl rand -hex 4)"
     prompt_default "Пароль администратора панели 3X-UI" "$DEFAULT_XP" ADMIN_PASS
 else
@@ -2249,7 +2324,7 @@ fi
 declare -A STEAL_PORT_DOMAINS=()
 if [ "$ENABLE_STEAL" -eq 1 ]; then
     while true; do
-        prompt_tcp_port "  Локальный порт Xray для Steal-Oneself" "$DETECTED_STEAL_PORT" PORT_VAL
+        prompt_tcp_port "  Локальный порт Xray для Steal-Oneself" "$DETECTED_STEAL_PORT" PORT_VAL "xray"
 
         if ! in_array "$PORT_VAL" "${STEAL_PORTS_LIST[@]:-}"; then
             STEAL_PORTS_LIST+=("$PORT_VAL")
@@ -2315,7 +2390,7 @@ fi
 
 if prompt_yes_no "Включить VLESS xHTTP (Native H2 Stream-One + Post-Quantum ML-KEM-768)?" "y"; then
     ENABLE_XHTTP=1
-    prompt_tcp_port "  Внутренний порт инбаунда VLESS xHTTP (Native H2 Stream-One)" "${DETECTED_XHTTP_PORT:-50443}" XHTTP_STREAM_PORT
+    prompt_tcp_port "  Внутренний порт инбаунда VLESS xHTTP (Native H2 Stream-One)" "${DETECTED_XHTTP_PORT:-50443}" XHTTP_STREAM_PORT "xray"
     while true; do
         prompt_path "  Секретный URI-путь для xHTTP (например: Stream-One-Path)" "${DETECTED_XHTTP_PATH:-Stream-One-Path}" RAW_XHTTP_STREAM_PATH
         _XHTTP_CLEAN="${RAW_XHTTP_STREAM_PATH#/}"
@@ -2412,7 +2487,7 @@ if [ "$ENABLE_CLASSIC" -eq 1 ]; then
     fi
 
     while true; do
-        prompt_tcp_port "  Локальный порт Xray для Classic REALITY" "$DETECTED_CLASSIC_PORT" PORT_VAL
+        prompt_tcp_port "  Локальный порт Xray для Classic REALITY" "$DETECTED_CLASSIC_PORT" PORT_VAL "xray"
 
         if ! in_array "$PORT_VAL" "${CLASSIC_PORTS_LIST[@]:-}"; then
             CLASSIC_PORTS_LIST+=("$PORT_VAL")
@@ -2640,7 +2715,14 @@ if [ "$ENABLE_AGH" -eq 1 ]; then
     if ! in_array "$AGH_DOMAIN" "${ALL_DOMAINS[@]:-}"; then
         ALL_DOMAINS+=("$AGH_DOMAIN")
     fi
-    prompt_default "  Логин администратора AdGuard Home" "${DETECTED_AGH_USER:-admin}" AGH_USER
+    while true; do
+        prompt_default "  Логин администратора AdGuard Home" "${DETECTED_AGH_USER:-admin}" AGH_USER
+        AGH_USER=$(echo "$AGH_USER" | tr -d '[:space:]')
+        if [[ "$AGH_USER" =~ ^[a-zA-Z0-9._-]+$ ]]; then
+            break
+        fi
+        warn "  Некорректный логин '$AGH_USER'. Допустимы латиница, цифры, '.', '_' и '-'."
+    done
     if [ "$INSTALL_MODE" = "2" ] && [ "$AGH_INSTALLED" -eq 1 ] && [ -z "$DETECTED_AGH_PASS" ]; then
         warn "  Действующий пароль AdGuard Home не найден в локальных кешах; при нажатии Enter будет задан новый случайный пароль."
     fi
@@ -3382,6 +3464,8 @@ if [ "$NGINX_KEY_OK" -eq 1 ] && [ -s "$NGINX_KEYRING" ]; then
     if ! curl -fsSL -I --connect-timeout 6 -m 10 "https://nginx.org/packages/mainline/$OS_ID/dists/$OS_CODENAME/Release" >/dev/null 2>&1; then
         if [ "$OS_ID" = "ubuntu" ]; then
             NGINX_REPO_CODENAME="noble"
+        elif curl -fsSL -I --connect-timeout 6 -m 10 "https://nginx.org/packages/mainline/$OS_ID/dists/trixie/Release" >/dev/null 2>&1; then
+            NGINX_REPO_CODENAME="trixie"
         else
             NGINX_REPO_CODENAME="bookworm"
         fi
@@ -3457,6 +3541,9 @@ if [ "$INSTALLED_NGINX_VER" = "0" ] || dpkg --compare-versions "$INSTALLED_NGINX
 fi
 if ! is_cve_safe_nginx "$INSTALLED_NGINX_VER"; then
     warn "Установленный Nginx ($INSTALLED_NGINX_VER) ниже CVE-патч уровня (1.31.11 mainline / 1.30.9 stable). Проверьте обновления nginx.org."
+    if ! prompt_yes_no "Продолжить установку с CVE-уязвимой версией Nginx ($INSTALLED_NGINX_VER)?" "n"; then
+        die "Прекращение работы: требуется Nginx >= 1.31.11 mainline или >= 1.30.9 stable."
+    fi
 fi
 ok "Версия Nginx верифицирована: ${GREEN}${INSTALLED_NGINX_VER}${NC} (>= ${MIN_NGINX_VER}, proxy_http_version 2 активен)."
 
@@ -3787,6 +3874,37 @@ else
     chmod +x "$_ACME"
     "$_ACME" --register-account -m "${LE_EMAIL:-admin@$PRIMARY_DOMAIN}" --server letsencrypt >/dev/null 2>&1 || true
     mkdir -p /etc/ssl/acme && chmod 755 /etc/ssl /etc/ssl/acme
+    cat << 'EOF_ACME_HOOK' > /etc/ssl/acme/nginx-reload.sh.tmp
+#!/usr/bin/env bash
+set -Eeuo pipefail
+chmod 755 /etc/ssl/acme 2>/dev/null || true
+find /etc/ssl/acme -mindepth 1 -maxdepth 1 -type d -exec chmod 755 {} + 2>/dev/null || true
+find /etc/ssl/acme -mindepth 2 -maxdepth 2 -type f ! -name 'privkey*.pem' -exec chmod 644 {} + 2>/dev/null || true
+find /etc/ssl/acme -mindepth 2 -maxdepth 2 -type f -name 'privkey*.pem' -exec chmod 600 {} + 2>/dev/null || true
+python3 - << 'EOF_PROMOTE_ACME' 2>/dev/null || true
+import glob, os, re
+for cf in glob.glob("/etc/nginx/conf.d/*.conf"):
+    with open(cf, "r", encoding="utf-8", errors="ignore") as f:
+        src = f.read()
+    def _repl(m):
+        dom = m.group(1)
+        ac_dir = f"/etc/ssl/acme/{dom}"
+        if os.path.isfile(f"{ac_dir}/fullchain.pem") and os.path.isfile(f"{ac_dir}/privkey.pem"):
+            return ac_dir
+        return m.group(0)
+    upd = re.sub(r"/etc/ssl/emergency/([A-Za-z0-9._-]+)", _repl, src)
+    if upd != src:
+        with os.fdopen(os.open(cf + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644), "w", encoding="utf-8") as fw:
+            fw.write(upd)
+        os.replace(cf + ".tmp", cf)
+EOF_PROMOTE_ACME
+if nginx -t >/dev/null 2>&1; then
+    systemctl reload nginx
+fi
+systemctl try-restart x-ui 2>/dev/null || true
+EOF_ACME_HOOK
+    mv -f /etc/ssl/acme/nginx-reload.sh.tmp /etc/ssl/acme/nginx-reload.sh
+    chmod 0755 /etc/ssl/acme/nginx-reload.sh
 
     for dom in "${ALL_DOMAINS[@]}"; do
         if is_valid_real_cert "/etc/ssl/acme/$dom/fullchain.pem" "/etc/ssl/acme/$dom/privkey.pem"; then
@@ -3800,7 +3918,7 @@ else
             "$_ACME" --install-cert -d "$dom" \
                 --key-file "/etc/ssl/acme/$dom/privkey.pem" \
                 --fullchain-file "/etc/ssl/acme/$dom/fullchain.pem" \
-                --reloadcmd "chmod 755 /etc/ssl/acme/$dom; find /etc/ssl/acme/$dom -maxdepth 1 -type f ! -name 'privkey*.pem' -exec chmod 644 {} +; chmod 600 /etc/ssl/acme/$dom/privkey.pem; systemctl reload nginx; systemctl try-restart x-ui 2>/dev/null || true"
+                --reloadcmd "/etc/ssl/acme/nginx-reload.sh"
             ok "Сертификат для $dom получен."
         else
             warn "Ошибка выпуска SSL через acme.sh для $dom."
@@ -3999,7 +4117,7 @@ http:
     - POST /dns-query/{ClientID}
     insecure_enabled: true
 users:
-  - name: ${AGH_USER}
+  - name: "${AGH_USER}"
     password: "${AGH_PASS_HASH}"
 querylog:
   dir_path: /run/adguardhome
@@ -4062,7 +4180,7 @@ EOF
             mv -f /opt/AdGuardHome/AdGuardHome.yaml.tmp /opt/AdGuardHome/AdGuardHome.yaml
         else
             ok "Предыдущие настройки AdGuard Home (/opt/AdGuardHome/AdGuardHome.yaml) сохранены с реконсиляцией."
-            AGH_CID_ENV="${AGH_CLIENT_ID:-}" AGH_USER_ENV="${AGH_USER:-admin}" AGH_HASH_ENV="${AGH_PASS_HASH:-}" \
+            GEO_PROFILE="${GEO_PROFILE:-2}" AGH_CID_ENV="${AGH_CLIENT_ID:-}" AGH_USER_ENV="${AGH_USER:-admin}" AGH_HASH_ENV="${AGH_PASS_HASH:-}" \
             ENABLE_NAWG_ENV="${ENABLE_NATIVE_AWG:-0}" DISABLE_IPV6_ENV="${DISABLE_IPV6:-0}" AGH_RAM_TEL_ENV="${AGH_RAM_TELEMETRY:-0}" AGH_CACHE_SIZE_ENV="${AGH_CACHE_SIZE:-8388608}" python3 - << 'EOF_AGH_YAML_AC'
 import os, re
 
@@ -4366,7 +4484,11 @@ if env_cid and re.match(r"^[a-zA-Z0-9._-]+$", env_cid):
     existing_cids_lower = [c.lower() for c in extract_client_ids(sec_map["clients"])]
     if env_cid.lower() not in existing_cids_lower:
         sp_p = _subblock_span(sec_map["clients"], "persistent")
-        if sp_p is None or re.match(r"^\s+persistent:\s*\[\]\s*$", sec_map["clients"][sp_p[0]]):
+        has_p_items = bool(
+            sp_p is not None
+            and any(re.match(r"^\s*-\s+", pln) for pln in sec_map["clients"][sp_p[0] + 1 : sp_p[1]])
+        )
+        if sp_p is None or re.match(r"^\s+persistent:\s*(?:\[\]|null|~)?\s*(?:#.*)?$", sec_map["clients"][sp_p[0]], re.I) or not has_p_items:
             sec_map["clients"] = replace_subblock(
                 sec_map["clients"],
                 "persistent",
@@ -4628,7 +4750,7 @@ fi
 mkdir -p /etc/myprivatecloud
 chmod 0700 /etc/myprivatecloud
 if [ ! -s /etc/myprivatecloud/sso.key ]; then
-    (umask 077 && openssl rand 32 > /etc/myprivatecloud/sso.key.tmp)
+    (umask 077 && openssl rand -hex 32 | tr -d '\n' > /etc/myprivatecloud/sso.key.tmp)
     chmod 0600 /etc/myprivatecloud/sso.key.tmp
     mv -f /etc/myprivatecloud/sso.key.tmp /etc/myprivatecloud/sso.key
 fi
@@ -4753,7 +4875,7 @@ html, body { height: 100%; }
 body {
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Google Sans", sans-serif;
     background-color: var(--bg);
-    background-image: radial-gradient(circle at 50% -10%, rgba(66, 133, 244, 0.18) 0%, rgba(155, 114, 207, 0.1) 40%, transparent 80%), var(--bg);
+    background-image: radial-gradient(circle at 50% -10%, rgba(66, 133, 244, 0.18) 0%, rgba(155, 114, 207, 0.1) 40%, transparent 80%);
     color: var(--text); line-height: 1.6; overflow-x: hidden;
     min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column;
 }
@@ -4817,7 +4939,7 @@ header {
     background: rgba(239, 68, 68, 0.12); border: 1px solid rgba(239, 68, 68, 0.3); color: #fca5a5;
     padding: 12px 14px; border-radius: 12px; font-size: 13px; margin-bottom: 20px; display: none; align-items: center; gap: 10px;
 }
-.spinner { width: 18px; height: 18px; border: 2px solid rgba(255, 255, 255, 0.3); border-top: 2px solid #fff; border-radius: 50%; animation: spin 0.8s linear infinite; }
+.spinner { display: inline-block; vertical-align: middle; width: 18px; height: 18px; border: 2px solid rgba(255, 255, 255, 0.3); border-top: 2px solid #fff; border-radius: 50%; animation: spin 0.8s linear infinite; }
 .toast-hud {
     position: fixed; bottom: 30px; right: 30px; background: #1e1f20; border: 1px solid rgba(168, 199, 250, 0.3);
     border-radius: 16px; padding: 16px 20px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
@@ -4845,7 +4967,7 @@ header {
 .status-pill.online { background: var(--success); box-shadow: 0 0 6px var(--success); }
 .status-pill.offline { background: var(--text-muted); }
 .hub-loading { text-align: center; padding: 30px; }
-.spinner-center { margin: 0 auto 10px; }
+.spinner-center { display: block; margin: 0 auto 10px; }
 .actions-cell { white-space: nowrap; text-align: right; }
 .actions-group { display: inline-flex; align-items: center; gap: 5px; }
 .btn-mini { padding: 4px 10px; font-size: 11px; }
@@ -5401,7 +5523,7 @@ async function handleCloudAuth(e) {
     if (errBox) errBox.style.display = "none";
     if (btn) {
         btn.disabled = true;
-        btn.innerHTML = '<div class="spinner"></div>';
+        btn.innerHTML = '<span class="spinner" aria-hidden="true"></span>';
     }
 
     try {
@@ -5678,7 +5800,7 @@ XHTTP_NGINX_LOC_BLOCK=""
 if [ "${ENABLE_XHTTP:-0}" -eq 1 ]; then
     XHTTP_STREAM_PORT="${XHTTP_STREAM_PORT//[!0-9]/}"
     if [ -z "${XHTTP_STREAM_PORT:-}" ]; then XHTTP_STREAM_PORT="50443"; fi
-    XHTTP_UPSTREAM_LINE="upstream xray_xhttp_stream { server 127.0.0.1:${XHTTP_STREAM_PORT}; keepalive 32; }"
+    XHTTP_UPSTREAM_LINE="upstream xray_xhttp_stream { server 127.0.0.1:${XHTTP_STREAM_PORT}; keepalive ${NGINX_XHTTP_KEEPALIVE:-64}; keepalive_requests 100000; keepalive_timeout 300s; }"
     _ESC_XHTTP_BASE="${BASE_XHTTP_PATH//./\\.}"
     if [[ "$XHTTP_STREAM_PATH" == */ ]]; then
         XHTTP_BADBOT_MAP_LINE="~^[01]:[01]:${_ESC_XHTTP_BASE}/ 0;"
@@ -5696,6 +5818,10 @@ if [ "${ENABLE_XHTTP:-0}" -eq 1 ]; then
         proxy_set_header X-Forwarded-Proto \$scheme;
         proxy_request_buffering off;
         proxy_buffering off;
+        proxy_buffer_size ${NGINX_XHTTP_BUF:-64k};
+        proxy_buffers ${NGINX_XHTTP_BUFS:-8 64k};
+        proxy_busy_buffers_size ${NGINX_XHTTP_BUSY:-128k};
+        client_body_buffer_size ${NGINX_XHTTP_BODY_BUF:-512k};
         proxy_max_temp_file_size 0;
         tcp_nodelay on;
         tcp_nopush off;
@@ -5766,7 +5892,9 @@ $NGINX_RESOLVER_LINE
     ssl_prefer_server_ciphers off;
     ssl_early_data off;
 
-    http2_recv_buffer_size 256k;
+    http2_recv_buffer_size ${NGINX_H2_RECV_BUF:-1m};
+    http2_body_preread_size ${NGINX_H2_PREREAD:-512k};
+    http2_chunk_size ${NGINX_H2_CHUNK:-64k};
     http2_max_concurrent_streams 128;
 
     keepalive_timeout 300s;
@@ -5822,7 +5950,7 @@ $NGINX_RESOLVER_LINE
     map \$http_user_agent \$badbot_raw {
         default 0;
         "" 1;
-        ~*(?:httpclient|lwp-request|axios|fetch|insomnia|postman|libwww-perl|\bjava\b|php|ruby|nuclei|httpx|ffuf|dirsearch|gobuster) 1;
+        ~*(?:httpclient|lwp-request|axios|\bfetch\b|insomnia|postman|libwww-perl|\bjava\b|\bphp\b|\bruby\b|nuclei|httpx|ffuf|dirsearch|gobuster) 1;
         ~*(?:sqlmap|nikto|masscan|zgrab|zmap|acunetix|dirbuster|wpscan|nmap|hydra|bfexam|censys|shodan|dirb|feroxbuster|katana) 1;
         ~*(?:ahrefs|semrush|mj12bot|dotbot|rogerbot|exabot|sogou|bytespider|yandexbot|pinterest|baidu|duckduckgo|bingbot|googlebot) 1;
         ~*(?:gptbot|claudebot|chatgpt|cohere|omgili|anthropic|google-extended|applebot-extended|meta-externalagent|ccbot|perplexity|openai|perplexities|gemini|bard|anthropic-ai|commoncrawl|diffbot|weborama|bytespider-ai) 1;
@@ -5862,8 +5990,6 @@ $NGINX_RESOLVER_LINE
     limit_req_zone \$binary_remote_addr zone=subs:512k rate=10r/s;
     limit_req_zone \$binary_remote_addr zone=doh:2m rate=300r/s;
     limit_req_zone \$binary_remote_addr zone=scan:512k rate=1r/s;
-    limit_req_zone \$binary_remote_addr zone=bot:512k rate=4r/s;
-    limit_conn_zone \$binary_remote_addr zone=addr:512k;
     limit_req_status 429;
     limit_req_log_level info;
     limit_conn_log_level info;
@@ -6071,6 +6197,7 @@ server {
     listen 443 backlog=65535 reuseport;
 ${NGINX_V6_443}
     proxy_protocol on;
+    proxy_buffer_size ${NGINX_STREAM_BUF:-64k};
     proxy_pass \$backend_gate;
     preread_timeout 5s;
     ssl_preread on;
@@ -6380,7 +6507,7 @@ ${NGINX_PQ_CURVES_LINE}
 
     location / {
         limit_req zone=scan burst=3 nodelay;
-        return 404;
+        try_files /.__mpc_404__ =404;
     }
 
     error_page 497 @drop_plain;
@@ -6769,6 +6896,7 @@ elif [ "$INSTALL_MODE" = "2" ]; then
                 rm -rf "$XUI_UNPACK_DIR"
                 mkdir -p "$XUI_UNPACK_DIR"
                 if tar -tzf "$XUI_TAR" >/dev/null 2>&1 && tar -zxf "$XUI_TAR" -C "$XUI_UNPACK_DIR" >/dev/null 2>&1 && [ -f "${XUI_UNPACK_DIR}/x-ui/x-ui" ]; then
+                    ROLLBACK_ACTIVE=1
                     systemctl stop x-ui 2>/dev/null || true
                     cp -a /usr/local/x-ui/x-ui /usr/local/x-ui/x-ui.pre_upd.bak 2>/dev/null || true
                     cp -f "${XUI_UNPACK_DIR}/x-ui/x-ui" /usr/local/x-ui/x-ui.tmp
@@ -6806,10 +6934,14 @@ TARGET_XRAY_VERSION="v26.11.9"
 export TARGET_XRAY_VERSION
 KEEP_CURRENT_XRAY=0
 
-XRAY_BIN="/usr/local/x-ui/bin/xray"
-if [ ! -x "$XRAY_BIN" ]; then
-    XRAY_BIN="/usr/local/x-ui/bin/xray-linux-amd64"
-fi
+XRAY_BIN=""
+for _xb_cand in /usr/local/x-ui/bin/xray /usr/local/x-ui/bin/xray-linux-amd64 /usr/local/x-ui/bin/xray-linux-arm64 /usr/local/x-ui/bin/xray-linux-arm64-v8a; do
+    if [ -x "$_xb_cand" ]; then
+        XRAY_BIN="$_xb_cand"
+        break
+    fi
+done
+XRAY_BIN="${XRAY_BIN:-/usr/local/x-ui/bin/xray}"
 
 if [ "$INSTALL_MODE" = "2" ] && [ -x "$XRAY_BIN" ]; then
     CUR_XRAY_RAW=$("$XRAY_BIN" version 2>/dev/null | awk 'NR==1 {print $2; exit}' | tr -d 'v\r\n' || echo "0")
@@ -6930,10 +7062,14 @@ EOF_ZIP
         die "Не найден бинарный файл xray!"
     fi
 
-    XRAY_BIN="/usr/local/x-ui/bin/xray"
-    if [ ! -x "$XRAY_BIN" ]; then
-        XRAY_BIN="/usr/local/x-ui/bin/xray-linux-amd64"
-    fi
+    XRAY_BIN=""
+    for _xb_cand in /usr/local/x-ui/bin/xray /usr/local/x-ui/bin/xray-linux-amd64 /usr/local/x-ui/bin/xray-linux-arm64 /usr/local/x-ui/bin/xray-linux-arm64-v8a; do
+        if [ -x "$_xb_cand" ]; then
+            XRAY_BIN="$_xb_cand"
+            break
+        fi
+    done
+    XRAY_BIN="${XRAY_BIN:-/usr/local/x-ui/bin/xray}"
 fi
 
 if [ -f "$DB_PATH" ]; then
@@ -6960,7 +7096,7 @@ if [ -f "$DB_PATH" ]; then
                 for _gu in "${RU_GEO_URLS[@]}"; do
                     RU_GEO_SHA_URLS+=("${_gu}.sha256sum")
                 done
-                _geo_sha_f="/tmp/${geo_fn}.sha256sum"
+                _geo_sha_f="${WORK_DISK_TMP}/${geo_fn}.sha256sum"
                 rm -f "$_geo_sha_f"
                 if download_asset "$_geo_sha_f" "${RU_GEO_SHA_URLS[@]}"; then
                     _exp_gs=$(awk '{print tolower($1); exit}' "$_geo_sha_f" 2>/dev/null || true)
@@ -7589,8 +7725,8 @@ def register_or_get_inbound(ctx, port, proto, tag, remark, s_obj_def, st_obj_def
                     if xh.get(rk) != rv:
                         xh[rk] = rv
                         st_mutated = True
-                if not isinstance(xh.get("xmux"), dict) or xh["xmux"].get("hKeepAlivePeriod") != 3000 or xh["xmux"].get("maxConnections") != "1-3":
-                    xh["xmux"] = {"maxConcurrency": "0", "maxConnections": "1-3", "cMaxReuseTimes": "150-300", "hMaxRequestTimes": "300-500", "hMaxReusableSecs": "900-1800", "hKeepAlivePeriod": 3000}
+                if not isinstance(xh.get("xmux"), dict) or xh["xmux"].get("hKeepAlivePeriod") != 3000 or xh["xmux"].get("maxConnections") != "2-3":
+                    xh["xmux"] = {"maxConcurrency": "0", "maxConnections": "2-3", "cMaxReuseTimes": "150-300", "hMaxRequestTimes": "300-500", "hMaxReusableSecs": "900-1800", "hKeepAlivePeriod": 3000}
                     st_mutated = True
             if cur_st.get("sockopt", {}).get("trustedXForwardedFor") != ["X-Forwarded-For"]:
                 cur_st.setdefault("sockopt", {})["trustedXForwardedFor"] = ["X-Forwarded-For"]
@@ -7679,6 +7815,13 @@ def register_or_get_inbound(ctx, port, proto, tag, remark, s_obj_def, st_obj_def
         active_inbound_ids.append(inbound_id)
         return inbound_id
     else:
+        base_tag = tag
+        cand_tag = base_tag
+        suffix_n = 2
+        while cur.execute("SELECT 1 FROM inbounds WHERE tag = ? LIMIT 1", (cand_tag,)).fetchone() is not None:
+            cand_tag = f"{base_tag}-local" if suffix_n == 2 else f"{base_tag}-local-{suffix_n}"
+            suffix_n += 1
+        tag = cand_tag
         s_json = json.dumps(s_obj_def, ensure_ascii=False)
         st_json = json.dumps(st_obj_def, ensure_ascii=False)
         share_strat = "custom" if proto in ("hysteria", "amneziawg") else "node"
@@ -7692,6 +7835,8 @@ def register_or_get_inbound(ctx, port, proto, tag, remark, s_obj_def, st_obj_def
             "share_addr_strategy": share_strat, "share_addr": share_addr_val,
             "exclude_from_sub": 1 if proto == "amneziawg" else 0, "disable_flow": 0,
         }
+        if panel_guid and "origin_node_guid" in ib_cols:
+            ins_cand["origin_node_guid"] = panel_guid
         ins_f = {k: v for k, v in ins_cand.items() if k in ib_cols}
         i_keys = list(ins_f.keys())
         i_ph = ",".join(["?"] * len(i_keys))
@@ -7871,7 +8016,7 @@ if os.environ.get("ENABLE_CLASSIC") == "1":
 
     for p_str, snis in classic_dict.items():
         p = int(p_str)
-        primary_sni = snis[0] if snis else "gateway.icloud.com"
+        primary_sni = snis[0] if snis else "www.tixeo.com"
         tag = f"in-classic-reality-{p}" if p != 46443 else "in-classic-reality"
         remark = f"REALITY Classic ({primary_sni})"
         c_obj = {"clients": [client_reality_dict], "decryption": "none", "encryption": "none"}
@@ -7907,7 +8052,7 @@ if os.environ.get("ENABLE_XHTTP") == "1" and xhttp_port > 0 and xhttp_path:
             "xPaddingBytes": "120-1120", "xPaddingObfsMode": True,
             "xPaddingPlacement": "header", "xPaddingHeader": "X-Amz-Meta-Trace", "xPaddingMethod": "tokenish",
             "xPaddingKey": "X-Amz-Meta-Trace",
-            "xmux": {"maxConcurrency": "0", "maxConnections": "1-3", "cMaxReuseTimes": "150-300", "hMaxRequestTimes": "300-500", "hMaxReusableSecs": "900-1800", "hKeepAlivePeriod": 3000},
+            "xmux": {"maxConcurrency": "0", "maxConnections": "2-3", "cMaxReuseTimes": "150-300", "hMaxRequestTimes": "300-500", "hMaxReusableSecs": "900-1800", "hKeepAlivePeriod": 3000},
             "enableXmux": True
         },
         "security": "none",
@@ -8066,17 +8211,43 @@ if "clients" in tables:
 
     elif install_mode == "2":
         if "inbounds" in tables:
+            cur.execute("PRAGMA table_info(inbounds)")
+            _dis_ib_cols = {r[1] for r in cur.fetchall()}
+            _dis_parts = []
+            _dis_params = []
+            if "node_id" in _dis_ib_cols:
+                _dis_parts.append("(node_id IS NULL OR node_id = 0)")
+            if "origin_node_guid" in _dis_ib_cols:
+                if panel_guid:
+                    _dis_parts.append("(origin_node_guid IS NULL OR origin_node_guid = '' OR origin_node_guid = ?)")
+                    _dis_params.append(panel_guid)
+                else:
+                    _dis_parts.append("(origin_node_guid IS NULL OR origin_node_guid = '')")
+            _nc_dis = (" AND " + " AND ".join(_dis_parts)) if _dis_parts else ""
             if os.environ.get("ENABLE_HY2") != "1":
-                cur.execute("UPDATE inbounds SET enable = 0 WHERE protocol = 'hysteria'")
+                cur.execute(f"UPDATE inbounds SET enable = 0 WHERE protocol = 'hysteria'{_nc_dis}", _dis_params)
             if os.environ.get("ENABLE_AWG_V3") != "1":
-                cur.execute("UPDATE inbounds SET enable = 0 WHERE protocol = 'amneziawg'")
+                cur.execute(f"UPDATE inbounds SET enable = 0 WHERE protocol = 'amneziawg'{_nc_dis}", _dis_params)
             if os.environ.get("ENABLE_XHTTP") != "1":
-                cur.execute("UPDATE inbounds SET enable = 0 WHERE protocol = 'vless' AND stream_settings LIKE '%xhttp%'")
+                cur.execute(f"UPDATE inbounds SET enable = 0 WHERE protocol = 'vless' AND stream_settings LIKE '%xhttp%'{_nc_dis}", _dis_params)
             if os.environ.get("ENABLE_STEAL") != "1":
-                cur.execute("UPDATE inbounds SET enable = 0 WHERE protocol = 'vless' AND stream_settings LIKE '%reality%' AND (tag LIKE '%in-steal%' OR stream_settings LIKE '%127.0.0.1:9443%')")
+                cur.execute(f"UPDATE inbounds SET enable = 0 WHERE protocol = 'vless' AND stream_settings LIKE '%reality%' AND (tag LIKE '%in-steal%' OR stream_settings LIKE '%127.0.0.1:9443%'){_nc_dis}", _dis_params)
             if os.environ.get("ENABLE_CLASSIC") != "1":
-                cur.execute("UPDATE inbounds SET enable = 0 WHERE protocol = 'vless' AND stream_settings LIKE '%reality%' AND tag LIKE '%in-classic%'")
+                cur.execute(f"UPDATE inbounds SET enable = 0 WHERE protocol = 'vless' AND stream_settings LIKE '%reality%' AND tag LIKE '%in-classic%'{_nc_dis}", _dis_params)
         if "client_traffics" in tables and "inbounds" in tables:
+            if "client_inbounds" in tables and "clients" in tables:
+                cur.execute(
+                    "UPDATE OR IGNORE client_traffics SET inbound_id = ("
+                    "SELECT ci.inbound_id FROM client_inbounds ci "
+                    "JOIN clients c ON c.id = ci.client_id "
+                    "JOIN inbounds i ON i.id = ci.inbound_id "
+                    "WHERE LOWER(c.email) = LOWER(client_traffics.email) "
+                    "ORDER BY i.enable DESC, ci.inbound_id ASC LIMIT 1"
+                    ") WHERE inbound_id NOT IN (SELECT id FROM inbounds) AND EXISTS ("
+                    "SELECT 1 FROM client_inbounds ci JOIN clients c ON c.id = ci.client_id "
+                    "JOIN inbounds i ON i.id = ci.inbound_id "
+                    "WHERE LOWER(c.email) = LOWER(client_traffics.email))"
+                )
             cur.execute("DELETE FROM client_traffics WHERE inbound_id NOT IN (SELECT id FROM inbounds)")
 
         if "client_inbounds" in tables and "inbounds" in tables:
@@ -8715,7 +8886,21 @@ db_p = os.environ["DB_PATH"]
 if os.path.exists(db_p):
     cn = sqlite3.connect(db_p, timeout=30.0)
     cur = cn.cursor()
-    cur.execute("UPDATE inbounds SET enable = 0 WHERE protocol = 'amneziawg'")
+    _awg_cols = {r[1] for r in cur.execute("PRAGMA table_info(inbounds)").fetchall()}
+    _awg_parts = []
+    _awg_params = []
+    if "node_id" in _awg_cols:
+        _awg_parts.append("(node_id IS NULL OR node_id = 0)")
+    if "origin_node_guid" in _awg_cols:
+        _pg_a = cur.execute("SELECT value FROM settings WHERE key='panelGuid' LIMIT 1").fetchone()
+        _pg_av = str(_pg_a[0]).strip() if _pg_a and _pg_a[0] else ""
+        if _pg_av:
+            _awg_parts.append("(origin_node_guid IS NULL OR origin_node_guid = '' OR origin_node_guid = ?)")
+            _awg_params.append(_pg_av)
+        else:
+            _awg_parts.append("(origin_node_guid IS NULL OR origin_node_guid = '')")
+    _nc_awg_rb = (" AND " + " AND ".join(_awg_parts)) if _awg_parts else ""
+    cur.execute(f"UPDATE inbounds SET enable = 0 WHERE protocol = 'amneziawg'{_nc_awg_rb}", _awg_params)
     row_tp = cur.execute("SELECT value FROM settings WHERE key='trustedProxyCIDRs'").fetchone()
     if row_tp and row_tp[0]:
         vals = [x.strip() for x in str(row_tp[0]).split(",") if x.strip() and x.strip() != "10.8.1.0/24"]
@@ -8745,7 +8930,12 @@ if os.path.exists(db_p):
 EOF_AWG3_RB
         XUI_RESTART_TS=$(date +%s)
         systemctl restart x-ui || true
-        sleep 2
+        for _ in {1..10}; do
+            if systemctl is-active --quiet x-ui && ss -tlnp 2>/dev/null | grep -qE "127\.0\.0\.1:${PANEL_PORT}\b" && ss -tlnp 2>/dev/null | grep -qE "127\.0\.0\.1:${SUB_PORT}\b"; then
+                break
+            fi
+            sleep 1
+        done
     fi
 fi
 
@@ -9598,18 +9788,24 @@ def get_server_key() -> bytes:
     if os.path.exists(KEY_FILE):
         try:
             with open(KEY_FILE, "rb") as f:
-                k = f.read().strip()
-                if len(k) >= 32:
-                    return k
+                raw_k = f.read()
+            if len(raw_k) == 32:
+                return raw_k
+            stripped_k = raw_k.strip()
+            if len(stripped_k) >= 64 and re.fullmatch(rb"[0-9a-fA-F]{64,}", stripped_k):
+                return bytes.fromhex(stripped_k[:64].decode("ascii"))
+            trimmed_k = raw_k.rstrip(b"\r\n")
+            if len(trimmed_k) >= 32:
+                return trimmed_k
         except Exception:
             pass
-    k = secrets.token_bytes(32)
+    k_hex = secrets.token_hex(32)
+    k = bytes.fromhex(k_hex)
     try:
         os.makedirs(os.path.dirname(KEY_FILE), exist_ok=True)
         tmp_k = KEY_FILE + ".tmp"
-        with open(tmp_k, "wb") as f:
-            f.write(k)
-        os.chmod(tmp_k, 0o600)
+        with os.fdopen(os.open(tmp_k, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="ascii") as f:
+            f.write(k_hex)
         os.replace(tmp_k, KEY_FILE)
     except Exception:
         pass
@@ -10296,8 +10492,9 @@ def api_logout(token: Optional[str] = Header(None, alias="Authorization")):
     _, panel_url = get_panel_info()
     clean_bp = "/" + panel_url.strip("/") + "/" if panel_url.strip("/") else "/"
     resp = JSONResponse(content={"status": "ok"})
-    for p_del in dict.fromkeys([clean_bp, "/"]):
-        resp.delete_cookie("3x-ui", path=p_del, secure=True, httponly=True, samesite="lax")
+    for ck_del in ("3x-ui", "session", "x-ui"):
+        for p_del in dict.fromkeys([clean_bp, "/"]):
+            resp.delete_cookie(ck_del, path=p_del, secure=True, httponly=True, samesite="lax")
     resp.delete_cookie("agh_sso_token", path="/", secure=True, httponly=True, samesite="lax")
     resp.delete_cookie("agh_session", path="/", secure=True, httponly=True, samesite="lax")
     return resp
@@ -10701,7 +10898,7 @@ for ln in res.stdout.splitlines():
     elif cmt == "Hysteria 2":
         keep = hy2_on and bool(hy2_p) and bool(re.match(rf"^{re.escape(hy2_p)}/udp\s+ALLOW\b", body))
     elif cmt == "AmneziaWG Native awg0 Base":
-        keep = nawg_on and bool(nawg_p) and bool(re.match(rf"^{re.escape(nawg_p)}/udp(?:\s+\(v6\))?\s+ALLOW\b", body))
+        keep = nawg_on and bool(nawg_p) and bool(re.match(rf"^{re.escape(nawg_p)}/udp\s+ALLOW\b", body))
     elif cmt == "3X-UI AWG v3.2":
         keep = awg3_on and bool(awg3_p) and bool(re.match(rf"^{re.escape(awg3_p)}/udp\s+ALLOW\b", body))
     elif cmt == "AdGuard DNS awg0 UDP":
@@ -10729,7 +10926,7 @@ if [ "${ENABLE_HY2:-0}" -eq 1 ]; then
 fi
 
 if [ "${ENABLE_NATIVE_AWG:-0}" -eq 1 ]; then
-    ufw allow "${NATIVE_AWG_PORT}/udp" comment 'AmneziaWG Native awg0 Base' >/dev/null 2>&1 || true
+    ufw allow proto udp to 0.0.0.0/0 port "${NATIVE_AWG_PORT}" comment 'AmneziaWG Native awg0 Base' >/dev/null 2>&1 || true
 fi
 
 if [ "${ENABLE_AWG_V3:-0}" -eq 1 ]; then
@@ -11238,6 +11435,11 @@ done
 
 patch_awg_compat_sources || true
 apt-get -o DPkg::Lock::Timeout=120 update -q
+apt-get -o DPkg::Lock::Timeout=120 install -y -q "linux-headers-$(uname -r)" 2>/dev/null || true
+_hwe_img=$(dpkg-query -W -f='${Package} ${Status}\n' 'linux-image-generic-hwe-*' 2>/dev/null | awk '/install ok installed/{print $1; exit}' || true)
+if [ -n "$_hwe_img" ]; then
+    apt-get -o DPkg::Lock::Timeout=120 install -y -q "${_hwe_img/linux-image-/linux-headers-}" 2>/dev/null || true
+fi
 if dpkg-query -W -f='${Status}' linux-image-generic 2>/dev/null | grep -q "install ok installed"; then
     apt-get -o DPkg::Lock::Timeout=120 install -y -q linux-headers-generic 2>/dev/null || true
 elif dpkg-query -W -f='${Status}' linux-image-cloud-amd64 2>/dev/null | grep -q "install ok installed" || [[ "$(uname -r)" == *"-cloud-amd64" ]]; then
@@ -11586,7 +11788,7 @@ fi
     umask 077
     cat << EOF > "$CRED_FILE.tmp"
 =====================================================================
-  УЧЕТНЫЕ ДАННЫЕ ВАШЕГО СЕРВЕРА (Hardened Master Engine v4.1)
+  УЧЕТНЫЕ ДАННЫЕ ВАШЕГО СЕРВЕРА (Hardened Master Engine v4.2)
   ОС: $(grep PRETTY_NAME /etc/os-release | cut -d= -f2 | tr -d '"')
   Ядро Xray-core: ${DETECTED_XRAY_VER} (Pinned)
   Nginx Mainline: ${INSTALLED_NGINX_VER} (proxy_http_version 2)
@@ -11631,7 +11833,9 @@ for sec_f in \
     /opt/AdGuardHome/AdGuardHome.yaml \
     /etc/amnezia/amneziawg/awg0.conf \
     /etc/amnezia/amneziawg/clients.json \
-    "${DB_PATH:-/etc/x-ui/x-ui.db}"; do
+    "${DB_PATH:-/etc/x-ui/x-ui.db}" \
+    "${DB_PATH:+${DB_PATH}-wal}" \
+    "${DB_PATH:+${DB_PATH}-shm}"; do
     if [ -f "$sec_f" ]; then
         chmod 0600 "$sec_f" 2>/dev/null || true
     fi
@@ -11639,7 +11843,7 @@ done
 
 echo
 echo -e "${GREEN}=====================================================================${NC}"
-echo -e "${GREEN}  СИСТЕМА УСПЕШНО РАЗВЕРНУТА (v4.1 MyPrivateCloud ULTRA)!            ${NC}"
+echo -e "${GREEN}  СИСТЕМА УСПЕШНО РАЗВЕРНУТА (v4.2 MyPrivateCloud ULTRA)!            ${NC}"
 echo -e "${GREEN}=====================================================================${NC}"
 echo -e "  Сайт-маскировка MyPrivateCloud:  ${CYAN}https://${PRIMARY_DOMAIN}/${NC}"
 echo -e "  Скрытый SSO Hub:             ${WHITE}Кнопка «${DECOY_BTN_LABEL}» в правом верхнем углу шапки${NC}"
@@ -13704,7 +13908,7 @@ def run_remote_checks(cfg: Cfg) -> List[Check]:
 def run_local_checks(cfg: Cfg) -> List[Check]:
     items: List[Check] = []
 
-    xb = "/usr/local/x-ui/bin/xray" if os.path.exists("/usr/local/x-ui/bin/xray") else "/usr/local/x-ui/bin/xray-linux-amd64"
+    xb = next((p for p in ("/usr/local/x-ui/bin/xray", "/usr/local/x-ui/bin/xray-linux-amd64", "/usr/local/x-ui/bin/xray-linux-arm64", "/usr/local/x-ui/bin/xray-linux-arm64-v8a") if os.path.exists(p)), "/usr/local/x-ui/bin/xray")
     xray_ver_str = "unknown"
     if os.path.exists(xb):
         rc_xv, out_xv, _ = cmd([xb, "version"], 4)
@@ -13772,7 +13976,7 @@ def run_local_checks(cfg: Cfg) -> List[Check]:
                     or xh.get("xPaddingBytes") != "120-1120"
                 ):
                     errs.append("отклонение xhttpSettings/padding")
-                if xm.get("hKeepAlivePeriod") != 3000 or xm.get("maxConnections") != "1-3":
+                if xm.get("hKeepAlivePeriod") != 3000 or xm.get("maxConnections") not in ("1-3", "2-3"):
                     errs.append("xmux")
                 if ep.get("alpn") != ["h2"] or ep.get("fingerprint") != "firefox":
                     errs.append("externalProxy")
