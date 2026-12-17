@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # ==============================================================================
-# Production AutoSetup Monoscript: Hardened Master Engine v4.2 MyPrivateCloud Ultra
+# Production AutoSetup Monoscript: Hardened Master Engine v4.2.1 MyPrivateCloud Ultra
 # Architecture: Single-IP Ultra Enhanced + Native Kernel AmneziaWG (Bare-Metal)
 # Zero-Leak Frontend: My Private Cloud SSO Hub + Modular WebCrypto Plane
 # ==============================================================================
@@ -26,6 +26,7 @@ IFS=$'\n\t'
 # PATCH_STEP14_SAFE_SNI_APPLIED
 # PATCH_STEP15_MULTINODE_TAG_APPLIED
 # PATCH_AUDIT_V41_1_APPLIED
+# PATCH_AUDIT_V42_1_APPLIED
 umask 077
 
 export LC_ALL=C.UTF-8
@@ -128,7 +129,7 @@ trap 'cleanup $LINENO 143' TERM
 
 clear 2>/dev/null || true
 echo -e "${CYAN}=====================================================================${NC}"
-echo -e "${GREEN}  Hardened Master Engine v4.2 (MyPrivateCloud Ultra + Native AmneziaWG)  ${NC}"
+echo -e "${GREEN}  Hardened Master Engine v4.2.1 (MyPrivateCloud Ultra + Native AmneziaWG)  ${NC}"
 echo -e "${CYAN}   Clean Setup / Safe Migration + Nginx L4                              ${NC}"
 echo -e "${WHITE}  Xray Core v26.11.9 Pinned + Nginx 1.31.11+ + H2 xHTTP + ML-KEM-768    ${NC}"
 echo -e "${WHITE}  UDP Defaults: Hy2 (:40443), AWG Native (:41443), AWG v3 (:42443)       ${NC}"
@@ -1157,18 +1158,10 @@ EOF_CHK_EXTIP
 
     local -a scan_urls=()
     local base_url="https://github.com/XTLS/RealiTLScanner/releases/download/v0.2.3/${asset_name}"
-    if [ "${GEO_PROFILE:-2}" = "1" ]; then
-        scan_urls=(
-            "https://ghfast.top/${base_url}"
-            "https://ghproxy.net/${base_url}"
-            "$base_url"
-        )
-    else
-        scan_urls=(
-            "$base_url"
-            "https://ghfast.top/${base_url}"
-        )
-    fi
+    scan_urls=(
+        "$base_url"
+        "https://ghfast.top/${base_url}"
+    )
 
     log "Загрузка XTLS/RealiTLScanner v0.2.3 (${asset_name})..."
     if ! download_asset "$scanner_bin" "${scan_urls[@]}"; then
@@ -1888,7 +1881,7 @@ if [ "$PRE_UPD_CHOICE" = "1" ] || [ "$PRE_UPD_CHOICE" = "2" ]; then
         DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get -o DPkg::Lock::Timeout=120 update -q
         if dpkg -s amneziawg-dkms >/dev/null 2>&1; then
             DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get -o DPkg::Lock::Timeout=120 install -y -q "linux-headers-$(uname -r)" 2>/dev/null || true
-            _hwe_img=$(dpkg-query -W -f='${Package} ${Status}\n' 'linux-image-generic-hwe-*' 2>/dev/null | awk '/install ok installed/{print $1; exit}' || true)
+            _hwe_img=$(dpkg-query -W -f='${Package} ${Status}\n' 'linux-image-generic-hwe-*' 2>/dev/null | awk '/install ok installed/{print $1}' | sort -Vr | head -n1 || true)
             if [ -n "$_hwe_img" ]; then
                 DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get -o DPkg::Lock::Timeout=120 install -y -q "${_hwe_img/linux-image-/linux-headers-}" 2>/dev/null || true
             fi
@@ -2767,6 +2760,8 @@ SUB_PATH="${SUB_PATH}"
 AGH_USER="${AGH_USER}"
 AGH_CLIENT_ID="${AGH_CLIENT_ID}"
 AGH_RAM_TELEMETRY="${AGH_RAM_TELEMETRY}"
+GEO_PROFILE="${GEO_PROFILE}"
+NATIVE_AWG_PORT="${NATIVE_AWG_PORT}"
 EOF_CFG_ENV
 )
 chmod 0600 /etc/myprivatecloud/config.env.tmp
@@ -3404,9 +3399,20 @@ chmod 0755 /usr/share/keyrings
 verify_nginx_keyring_fpr() {
     local kr="$1"
     [ -s "$kr" ] || return 1
-    gpg --no-default-keyring --keyring "$kr" --list-keys 573BFD6B3D8FBC641079A6ABABF5BD827BD9BF62 >/dev/null 2>&1 || \
-    gpg --no-default-keyring --keyring "$kr" --list-keys 8540A6F18833A80E9C1653A42FD21310B49F6B46 >/dev/null 2>&1 || \
-    gpg --no-default-keyring --keyring "$kr" --list-keys 9E9BE90EACBCDE69FE9B204CBCDCD8A38D88A2B3 >/dev/null 2>&1
+    local gpg_home now_ts rc=1
+    gpg_home=$(mktemp -d "${WORK_RUN_DIR}/gnupg.XXXXXX")
+    chmod 0700 "$gpg_home"
+    now_ts=$(date +%s)
+    if gpg --homedir "$gpg_home" --no-default-keyring --keyring "$kr" --with-colons --list-keys 2>/dev/null | \
+        awk -F: -v now="$now_ts" '
+            $1=="pub" { valid = ($2 != "e" && $2 != "r" && ($7 == "" || ($7 + 0) > now)) }
+            $1=="fpr" && valid && ($10=="573BFD6B3D8FBC641079A6ABABF5BD827BD9BF62" || $10=="8540A6F18833A80E9C1653A42FD21310B49F6B46" || $10=="9E9BE90EACBCDE69FE9B204CBCDCD8A38D88A2B3") { found=1; exit 0 }
+            END { exit !found }
+        '; then
+        rc=0
+    fi
+    rm -rf "$gpg_home"
+    return "$rc"
 }
 
 NGINX_KEY_OK=0
@@ -3868,9 +3874,9 @@ else
         rm -f "$ACME_INST"
         die "Загруженный скрипт acme.sh не прошёл проверку целостности."
     fi
-    sh "$ACME_INST" email="${LE_EMAIL:-admin@$PRIMARY_DOMAIN}"
+    HOME=/root bash "$ACME_INST" email="${LE_EMAIL:-admin@$PRIMARY_DOMAIN}" || die "Ошибка установки acme.sh."
     rm -f "$ACME_INST"
-    _ACME="${HOME:-/root}/.acme.sh/acme.sh"
+    _ACME="/root/.acme.sh/acme.sh"
     chmod +x "$_ACME"
     "$_ACME" --register-account -m "${LE_EMAIL:-admin@$PRIMARY_DOMAIN}" --server letsencrypt >/dev/null 2>&1 || true
     mkdir -p /etc/ssl/acme && chmod 755 /etc/ssl /etc/ssl/acme
@@ -3990,18 +3996,11 @@ EOF
     AGH_TAR="${WORK_DISK_TMP}/agh.tar.gz"
     rm -f "$AGH_TAR"
 
-    if [ "$GEO_PROFILE" = "1" ]; then
-        AGH_URLS=(
-            "https://ghfast.top/https://github.com/AdguardTeam/AdGuardHome/releases/latest/download/AdGuardHome_linux_${AGH_ARCH}.tar.gz"
-            "https://ghproxy.net/https://github.com/AdguardTeam/AdGuardHome/releases/latest/download/AdGuardHome_linux_${AGH_ARCH}.tar.gz"
-            "https://github.com/AdguardTeam/AdGuardHome/releases/latest/download/AdGuardHome_linux_${AGH_ARCH}.tar.gz"
-        )
-    else
-        AGH_URLS=(
-            "https://static.adguard.com/adguardhome/release/AdGuardHome_linux_${AGH_ARCH}.tar.gz"
-            "https://github.com/AdguardTeam/AdGuardHome/releases/latest/download/AdGuardHome_linux_${AGH_ARCH}.tar.gz"
-        )
-    fi
+    AGH_URLS=(
+        "https://github.com/AdguardTeam/AdGuardHome/releases/latest/download/AdGuardHome_linux_${AGH_ARCH}.tar.gz"
+        "https://static.adguard.com/adguardhome/release/AdGuardHome_linux_${AGH_ARCH}.tar.gz"
+        "https://ghfast.top/https://github.com/AdguardTeam/AdGuardHome/releases/latest/download/AdGuardHome_linux_${AGH_ARCH}.tar.gz"
+    )
 
     if ! download_asset "$AGH_TAR" "${AGH_URLS[@]}"; then
         warn "Не удалось загрузить AdGuard Home. Модуль AGH отключен, продолжаю установку остальных служб..."
@@ -4017,18 +4016,11 @@ EOF
     if [ "$ENABLE_AGH" -eq 1 ]; then
         AGH_CHK="${WORK_DISK_TMP}/agh_checksums.txt"
         rm -f "$AGH_CHK"
-        if [ "$GEO_PROFILE" = "1" ]; then
-            AGH_CHK_URLS=(
-                "https://ghfast.top/https://github.com/AdguardTeam/AdGuardHome/releases/latest/download/checksums.txt"
-                "https://ghproxy.net/https://github.com/AdguardTeam/AdGuardHome/releases/latest/download/checksums.txt"
-                "https://github.com/AdguardTeam/AdGuardHome/releases/latest/download/checksums.txt"
-            )
-        else
-            AGH_CHK_URLS=(
-                "https://static.adguard.com/adguardhome/release/checksums.txt"
-                "https://github.com/AdguardTeam/AdGuardHome/releases/latest/download/checksums.txt"
-            )
-        fi
+        AGH_CHK_URLS=(
+            "https://github.com/AdguardTeam/AdGuardHome/releases/latest/download/checksums.txt"
+            "https://static.adguard.com/adguardhome/release/checksums.txt"
+            "https://ghfast.top/https://github.com/AdguardTeam/AdGuardHome/releases/latest/download/checksums.txt"
+        )
         if download_asset "$AGH_CHK" "${AGH_CHK_URLS[@]}"; then
             EXP_AGH_SHA=$(awk -v fn="AdGuardHome_linux_${AGH_ARCH}.tar.gz" '$2 ~ fn {print $1; exit}' "$AGH_CHK" 2>/dev/null || true)
             ACT_AGH_SHA=$(sha256sum "$AGH_TAR" | awk '{print $1}')
@@ -4555,14 +4547,25 @@ EOF_AGH_MOUNT
             chmod 0700 /run/adguardhome
             systemctl daemon-reload 2>/dev/null || true
             systemctl enable run-adguardhome.mount >/dev/null 2>&1 || true
-            systemctl restart run-adguardhome.mount 2>/dev/null || true
-
-            cat << EOF > /etc/systemd/system/AdGuardHome.service.d/10-memory.conf.tmp
+            if systemctl restart run-adguardhome.mount 2>/dev/null && findmnt -n -o FSTYPE /run/adguardhome 2>/dev/null | grep -qx 'tmpfs'; then
+                cat << EOF > /etc/systemd/system/AdGuardHome.service.d/10-memory.conf.tmp
 [Unit]
-Requires=run-adguardhome.mount
+Wants=run-adguardhome.mount
 After=run-adguardhome.mount
 
 [Service]
+EOF
+            else
+                warn "tmpfs-монтирование /run/adguardhome недоступно в текущей среде; используется RuntimeDirectory=adguardhome."
+                systemctl disable --now run-adguardhome.mount >/dev/null 2>&1 || true
+                rm -f /etc/systemd/system/run-adguardhome.mount 2>/dev/null || true
+                cat << EOF > /etc/systemd/system/AdGuardHome.service.d/10-memory.conf.tmp
+[Service]
+RuntimeDirectory=adguardhome
+RuntimeDirectoryMode=0700
+EOF
+            fi
+            cat << EOF >> /etc/systemd/system/AdGuardHome.service.d/10-memory.conf.tmp
 Environment="GOMEMLIMIT=$AGH_GOMEMLIMIT"
 Environment="GODEBUG=madvdontneed=1"
 MemoryHigh=$AGH_MEM_HIGH
@@ -5053,7 +5056,8 @@ const I18N = {
         toast_err_conn: "Ошибка защищенного соединения с контроллером кластера.",
         toast_err_unauth: "Недействительный токен кластера или ключ авторизации узла.",
         toast_err_429: "Слишком много попыток входа. Повторите позже.",
-        btn_logout: "Выйти из сессии"
+        btn_logout: "Выйти из сессии",
+        toast_node_attached: "Нода подключена: "
     },
     en: {
         doc_title: "My Private Cloud",
@@ -5101,7 +5105,8 @@ const I18N = {
         toast_err_conn: "Secure connection error to cluster controller.",
         toast_err_unauth: "Invalid cluster token or node authorization key.",
         toast_err_429: "Too many authorization attempts. Please retry later.",
-        btn_logout: "Sign Out"
+        btn_logout: "Sign Out",
+        toast_node_attached: "Node attached: "
     }
 };
 
@@ -5393,7 +5398,7 @@ async function confirmAddPeerAction() {
         }
         const result = await res.json();
         if (result.status === "ok") {
-            showToast("OK", `Node ${name} attached.`);
+            showToast("OK", (I18N[activeLang] || I18N.en).toast_node_attached + name);
             openNodeManager();
         }
     } catch(e) {
@@ -5597,6 +5602,12 @@ window.addEventListener('DOMContentLoaded', () => {
     document.getElementById("headerAuthBtn")?.addEventListener("click", () => openAuthModal());
     document.getElementById("authModalClose")?.addEventListener("click", closeAuthModal);
     document.getElementById("authForm")?.addEventListener("submit", handleCloudAuth);
+    document.getElementById("newPeerName")?.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+            e.preventDefault();
+            confirmAddPeerAction();
+        }
+    });
 });
 
 window.addEventListener('keydown', (e) => {
@@ -5866,7 +5877,7 @@ worker_processes auto;
 worker_cpu_affinity auto;
 pid /run/nginx.pid;
 worker_rlimit_nofile 1048576;
-error_log /var/log/nginx/error.log warn;
+error_log stderr warn;
 
 $MODULE_LOAD_LINE
 
@@ -6268,7 +6279,8 @@ EOF_STEAL_FB_DB
     rm -f /etc/nginx/conf.d/02-steal-fallback.conf /etc/nginx/conf.d/02-steal-fallback.conf.tmp
     if [ "${#fallback_steal_domains[@]}" -gt 0 ]; then
         for s_dom in "${fallback_steal_domains[@]}"; do
-            local s_cert_dir
+            local s_cert_dir s_dom_esc
+            s_dom_esc="${s_dom//./\\.}"
             s_cert_dir=$(get_ssl_cert_dir "$s_dom")
             if [ ! -s "${s_cert_dir}/fullchain.pem" ] || [ ! -s "${s_cert_dir}/privkey.pem" ]; then
                 warn "Для Steal-домена $s_dom отсутствует SSL-сертификат. Генерация локального fallback-сертификата во избежание обрыва рукопожатия на :9443..."
@@ -6282,7 +6294,7 @@ server {
     http2 on;
     server_name $s_dom;
     set \$sni_mismatch 0;
-    if (\$ssl_server_name != \$host) { set \$sni_mismatch 1; }
+    if (\$ssl_server_name !~* "^${s_dom_esc}\$") { set \$sni_mismatch 1; }
     if (\$ssl_server_name = "") { set \$sni_mismatch 0; }
     if (\$uri = /404.html) { set \$sni_mismatch 0; }
     if (\$sni_mismatch = 1) { return 421; }
@@ -6292,6 +6304,7 @@ server {
     ssl_certificate_key ${s_cert_dir}/privkey.pem;
     ssl_protocols TLSv1.2 TLSv1.3;
 ${NGINX_PQ_CURVES_LINE}
+    ssl_session_tickets off;
     ssl_session_cache shared:SSL_FALLBACK:1m;
     ssl_session_timeout 4h;
 
@@ -6330,6 +6343,7 @@ EOF
 }
 
 PRIMARY_CERT_DIR=$(get_ssl_cert_dir "$PRIMARY_DOMAIN")
+PRIMARY_DOMAIN_ESC="${PRIMARY_DOMAIN//./\\.}"
 cat << EOF > "/etc/nginx/conf.d/01-main.conf.tmp"
 server {
     listen 80 default_server;
@@ -6374,7 +6388,7 @@ server {
     http2 on;
     server_name $PRIMARY_DOMAIN;
     set \$sni_mismatch 0;
-    if (\$ssl_server_name != \$host) { set \$sni_mismatch 1; }
+    if (\$ssl_server_name !~* "^${PRIMARY_DOMAIN_ESC}\$") { set \$sni_mismatch 1; }
     if (\$ssl_server_name = "") { set \$sni_mismatch 0; }
     if (\$uri = /404.html) { set \$sni_mismatch 0; }
     if (\$sni_mismatch = 1) { return 421; }
@@ -6385,6 +6399,7 @@ server {
     ssl_certificate_key ${PRIMARY_CERT_DIR}/privkey.pem;
     ssl_protocols TLSv1.2 TLSv1.3;
 ${NGINX_PQ_CURVES_LINE}
+    ssl_session_tickets off;
     ssl_session_cache shared:SSL:2m;
     ssl_session_timeout 4h;
 
@@ -6601,6 +6616,7 @@ for c in cids:
 print("|".join(uniq) if uniq else "home-router")
 EOF_AGH_CID_RE
     )
+    AGH_DOMAIN_ESC="${AGH_DOMAIN//./\\.}"
     cat << EOF > "/etc/nginx/conf.d/03-adguard.conf.tmp"
 upstream adguard_backend { server 127.0.0.1:3000; keepalive 32; }
 
@@ -6623,7 +6639,7 @@ server {
     http2 on;
     server_name $AGH_DOMAIN;
     set \$sni_mismatch 0;
-    if (\$ssl_server_name != \$host) { set \$sni_mismatch 1; }
+    if (\$ssl_server_name !~* "^${AGH_DOMAIN_ESC}\$") { set \$sni_mismatch 1; }
     if (\$ssl_server_name = "") { set \$sni_mismatch 0; }
     if (\$uri = /404.html) { set \$sni_mismatch 0; }
     if (\$sni_mismatch = 1) { return 421; }
@@ -6633,6 +6649,7 @@ server {
     ssl_certificate_key ${AGH_CERT_DIR}/privkey.pem;
     ssl_protocols TLSv1.2 TLSv1.3;
 ${NGINX_PQ_CURVES_LINE}
+    ssl_session_tickets off;
     ssl_session_cache shared:SSL_AGH:1m;
     recursive_error_pages on;
     ssl_session_timeout 4h;
@@ -6708,7 +6725,7 @@ ${NGINX_PQ_CURVES_LINE}
         add_header Set-Cookie \$agh_cookie always;
         error_page 401 = @sso_bounce;
         error_page 403 =404 /404.html;
-        error_page 500 502 503 504 /404.html;
+        error_page 400 404 405 413 414 421 429 500 502 503 504 /404.html;
 
         proxy_hide_header Content-Security-Policy;
         add_header X-Frame-Options "SAMEORIGIN" always;
@@ -6778,18 +6795,10 @@ if [ ! -x "/usr/local/x-ui/x-ui" ]; then
     UI_SCRIPT="${WORK_DISK_TMP}/3x-ui-install.sh"
     rm -f "$UI_SCRIPT"
 
-    if [ "$GEO_PROFILE" = "1" ]; then
-        UI_URLS=(
-            "https://ghfast.top/https://raw.githubusercontent.com/mhsanaei/3x-ui/master/install.sh"
-            "https://ghproxy.net/https://raw.githubusercontent.com/mhsanaei/3x-ui/master/install.sh"
-            "https://raw.githubusercontent.com/mhsanaei/3x-ui/master/install.sh"
-        )
-    else
-        UI_URLS=(
-            "https://raw.githubusercontent.com/mhsanaei/3x-ui/master/install.sh"
-            "https://ghfast.top/https://raw.githubusercontent.com/mhsanaei/3x-ui/master/install.sh"
-        )
-    fi
+    UI_URLS=(
+        "https://raw.githubusercontent.com/mhsanaei/3x-ui/master/install.sh"
+        "https://ghfast.top/https://raw.githubusercontent.com/mhsanaei/3x-ui/master/install.sh"
+    )
 
     while ! download_asset "$UI_SCRIPT" "${UI_URLS[@]}"; do
         warn "Не удалось загрузить инсталлятор 3X-UI."
@@ -6852,18 +6861,10 @@ elif [ "$INSTALL_MODE" = "2" ]; then
         XUI_TAR="${WORK_DISK_TMP}/x-ui-linux-${XUI_DL_ARCH}.tar.gz"
         XUI_SHA="${WORK_DISK_TMP}/x-ui-linux-${XUI_DL_ARCH}.tar.gz.sha256"
         rm -f "$XUI_TAR" "$XUI_SHA"
-        if [ "$GEO_PROFILE" = "1" ]; then
-            XUI_REL_URLS=(
-                "https://ghfast.top/https://github.com/MHSanaei/3x-ui/releases/latest/download/x-ui-linux-${XUI_DL_ARCH}.tar.gz"
-                "https://ghproxy.net/https://github.com/MHSanaei/3x-ui/releases/latest/download/x-ui-linux-${XUI_DL_ARCH}.tar.gz"
-                "https://github.com/MHSanaei/3x-ui/releases/latest/download/x-ui-linux-${XUI_DL_ARCH}.tar.gz"
-            )
-        else
-            XUI_REL_URLS=(
-                "https://github.com/MHSanaei/3x-ui/releases/latest/download/x-ui-linux-${XUI_DL_ARCH}.tar.gz"
-                "https://ghfast.top/https://github.com/MHSanaei/3x-ui/releases/latest/download/x-ui-linux-${XUI_DL_ARCH}.tar.gz"
-            )
-        fi
+        XUI_REL_URLS=(
+            "https://github.com/MHSanaei/3x-ui/releases/latest/download/x-ui-linux-${XUI_DL_ARCH}.tar.gz"
+            "https://ghfast.top/https://github.com/MHSanaei/3x-ui/releases/latest/download/x-ui-linux-${XUI_DL_ARCH}.tar.gz"
+        )
         if download_asset "$XUI_TAR" "${XUI_REL_URLS[@]}"; then
             XUI_SHA_URLS=()
             for _xru in "${XUI_REL_URLS[@]}"; do
@@ -6975,18 +6976,10 @@ if [ "$KEEP_CURRENT_XRAY" -eq 0 ]; then
     export XRAY_ZIP
     rm -f "$XRAY_ZIP"
 
-    if [ "$GEO_PROFILE" = "1" ]; then
-        XRAY_URLS=(
-            "https://ghfast.top/https://github.com/XTLS/Xray-core/releases/download/${TARGET_XRAY_VERSION}/Xray-linux-${XRAY_ZIP_ARCH}.zip"
-            "https://ghproxy.net/https://github.com/XTLS/Xray-core/releases/download/${TARGET_XRAY_VERSION}/Xray-linux-${XRAY_ZIP_ARCH}.zip"
-            "https://github.com/XTLS/Xray-core/releases/download/${TARGET_XRAY_VERSION}/Xray-linux-${XRAY_ZIP_ARCH}.zip"
-        )
-    else
-        XRAY_URLS=(
-            "https://github.com/XTLS/Xray-core/releases/download/${TARGET_XRAY_VERSION}/Xray-linux-${XRAY_ZIP_ARCH}.zip"
-            "https://ghfast.top/https://github.com/XTLS/Xray-core/releases/download/${TARGET_XRAY_VERSION}/Xray-linux-${XRAY_ZIP_ARCH}.zip"
-        )
-    fi
+    XRAY_URLS=(
+        "https://github.com/XTLS/Xray-core/releases/download/${TARGET_XRAY_VERSION}/Xray-linux-${XRAY_ZIP_ARCH}.zip"
+        "https://ghfast.top/https://github.com/XTLS/Xray-core/releases/download/${TARGET_XRAY_VERSION}/Xray-linux-${XRAY_ZIP_ARCH}.zip"
+    )
 
     while ! download_asset "$XRAY_ZIP" "${XRAY_URLS[@]}"; do
         warn "Не удалось загрузить бинарник Xray-core (${TARGET_XRAY_VERSION})."
@@ -7080,17 +7073,10 @@ if [ -f "$DB_PATH" ]; then
             src_name="geosite.dat"
             if [[ "$geo_fn" == geoip* ]]; then src_name="geoip.dat"; fi
             log "Загрузка отсутствующей пользовательской геобазы ${geo_fn} (используется в routing.rules)..."
-            if [ "$GEO_PROFILE" = "1" ]; then
-                RU_GEO_URLS=(
-                    "https://ghfast.top/https://github.com/runetfreedom/russia-v2ray-rules-dat/releases/latest/download/${src_name}"
-                    "https://github.com/runetfreedom/russia-v2ray-rules-dat/releases/latest/download/${src_name}"
-                )
-            else
-                RU_GEO_URLS=(
-                    "https://github.com/runetfreedom/russia-v2ray-rules-dat/releases/latest/download/${src_name}"
-                    "https://ghfast.top/https://github.com/runetfreedom/russia-v2ray-rules-dat/releases/latest/download/${src_name}"
-                )
-            fi
+            RU_GEO_URLS=(
+                "https://github.com/runetfreedom/russia-v2ray-rules-dat/releases/latest/download/${src_name}"
+                "https://ghfast.top/https://github.com/runetfreedom/russia-v2ray-rules-dat/releases/latest/download/${src_name}"
+            )
             if download_asset "/usr/local/x-ui/bin/${geo_fn}.tmp" "${RU_GEO_URLS[@]}"; then
                 RU_GEO_SHA_URLS=()
                 for _gu in "${RU_GEO_URLS[@]}"; do
@@ -8686,7 +8672,8 @@ elif install_mode == "2":
             _h_parts.append("(origin_node_guid IS NULL OR origin_node_guid = '')")
     _nc_hosts = (" WHERE " + " AND ".join(_h_parts)) if _h_parts else ""
 
-    cur.execute(f"SELECT id, remark, settings, stream_settings, protocol, port, tag FROM inbounds{_nc_hosts}", _h_params)
+    _nc_hosts_en = (_nc_hosts + " AND enable = 1") if _nc_hosts else " WHERE enable = 1"
+    cur.execute(f"SELECT id, remark, settings, stream_settings, protocol, port, tag FROM inbounds{_nc_hosts_en}", _h_params)
     ib_rows = cur.fetchall()
     local_ib_ids = [r[0] for r in ib_rows]
 
@@ -8766,7 +8753,8 @@ elif install_mode == "2":
                 add_host_entry(str(uuid.uuid4()), cur_ib_id, cur_ib_remark, (rs_sni or domain) if is_steal_ib else domain, target_port, "same", sni=rs_sni or domain, fp="firefox", sort_order=1)
 
     if ib3_id is not None:
-        cur.execute("SELECT id, group_id FROM hosts WHERE inbound_id = ?", (ib3_id,))
+        _h3_ng = " AND (node_guids IS NULL OR node_guids = '' OR node_guids = '[]')" if "node_guids" in active_cols else ""
+        cur.execute(f"SELECT id, group_id FROM hosts WHERE inbound_id = ?{_h3_ng}", (ib3_id,))
         h3_row = cur.fetchone()
         if h3_row:
             gid3_keep = h3_row[1] if (h3_row[1] and str(h3_row[1]).strip()) else str(uuid.uuid4())
@@ -9100,14 +9088,7 @@ EOF_XUI_DROP_NAWG
 git_clone_with_mirror() {
     local repo_url="$1"
     local dest_dir="$2"
-    local urls=("$repo_url")
-    if [ "${GEO_PROFILE:-2}" = "1" ]; then
-        urls=(
-            "https://ghfast.top/${repo_url}"
-            "https://ghproxy.net/${repo_url}"
-            "$repo_url"
-        )
-    fi
+    local urls=("$repo_url" "https://ghfast.top/${repo_url}")
     local u
     for u in "${urls[@]}"; do
         rm -rf "$dest_dir"
@@ -9143,7 +9124,11 @@ if [ "${ENABLE_NATIVE_AWG:-0}" -eq 1 ]; then
                     wait_for_apt_lock
                     if ! DEBIAN_FRONTEND=noninteractive apt-get install -y amneziawg-dkms amneziawg-tools -q -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" < /dev/null; then
                         patch_amnezia_dkms_kernel_compat
-                        dpkg --configure -a >/dev/null 2>&1 || true
+                        if ! dpkg --configure -a >/dev/null 2>&1; then
+                            warn "Сборка amneziawg-dkms из PPA не прошла; очистка сломанного пакета перед сборкой из исходников..."
+                            apt-get purge -y -q amneziawg-dkms >/dev/null 2>&1 || dpkg --purge --force-all amneziawg-dkms >/dev/null 2>&1 || true
+                            dpkg --configure -a >/dev/null 2>&1 || true
+                        fi
                     fi
                 else
                     warn "Сбой обновления Amnezia PPA; список удалён, переход на сборку из исходников."
@@ -9707,9 +9692,9 @@ if ! apt-get install -y python3-venv python3-pip -q >/dev/null 2>&1; then
 fi
 rm -rf /opt/myprivatecloud/venv
 python3 -m venv /opt/myprivatecloud/venv || die "Ошибка создания venv в /opt/myprivatecloud/venv."
-MPC_PIP_PKGS=("fastapi==0.115.6" "uvicorn==0.34.0" "pydantic==2.10.4" "bcrypt==4.2.1")
-if ! /opt/myprivatecloud/venv/bin/pip install --no-cache-dir "${MPC_PIP_PKGS[@]}" -q; then
-    /opt/myprivatecloud/venv/bin/pip install --no-cache-dir "${MPC_PIP_PKGS[@]}" || die "Ошибка установки зависимостей FastAPI в venv."
+MPC_PIP_PKGS=("fastapi==0.119.1" "uvicorn==0.34.0" "pydantic==2.12.5" "bcrypt==4.2.1")
+if ! /opt/myprivatecloud/venv/bin/pip install --no-cache-dir --prefer-binary "${MPC_PIP_PKGS[@]}" -q; then
+    /opt/myprivatecloud/venv/bin/pip install --no-cache-dir --prefer-binary "${MPC_PIP_PKGS[@]}" || die "Ошибка установки зависимостей FastAPI в venv."
 fi
 if [ ! -x /opt/myprivatecloud/venv/bin/uvicorn ]; then
     die "Исполняемый файл /opt/myprivatecloud/venv/bin/uvicorn не найден."
@@ -10445,7 +10430,7 @@ async def api_auth(data: AuthIn, request: Request):
         raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="Слишком много попыток входа. Повторите позже.")
 
     user = data.principal.strip()
-    pwd = data.secret.strip()
+    pwd = data.secret
     ok_auth, canon_user, tfa_enabled = await asyncio.to_thread(verify_credentials, user, pwd)
     if ok_auth:
         if tfa_enabled:
@@ -10829,7 +10814,7 @@ ok "Сетевой интерфейс шлюза (Universal WAN Engine): ${GREEN
 if [ -f /etc/default/ufw ]; then
     sed -i 's/^DEFAULT_FORWARD_POLICY=.*/DEFAULT_FORWARD_POLICY="ACCEPT"/' /etc/default/ufw
     TARGET_UFW_IPV6="no"
-    if [ "${DISABLE_IPV6:-0}" -eq 0 ]; then
+    if [ "${DISABLE_IPV6:-0}" -eq 0 ] && [ "${HAS_IPV6_STACK:-0}" -eq 1 ]; then
         TARGET_UFW_IPV6="yes"
     fi
     if grep -q "^IPV6=" /etc/default/ufw; then
@@ -10879,7 +10864,7 @@ for ln in res.stdout.splitlines():
     num, body, cmt = int(m.group(1)), m.group(2), m.group(3).strip()
     known_internal_ports = {3000, 8088, 9443, 10443, 11111, 20443, 40443, 41443, 42443, 45443, 46443, 50443, 55443, 62789}
     if cmt not in managed_comments:
-        m_ip_p = re.match(r"^(\d+)/(tcp|udp)(?:\s+\(v6\))?\s+ALLOW\b", body, re.I)
+        m_ip_p = re.match(r"^(?:(?:0\.0\.0\.0/0|::/0)\s+)?(\d+)/(tcp|udp)(?:\s+\(v6\))?\s+ALLOW\b", body, re.I)
         if m_ip_p and int(m_ip_p.group(1)) in known_internal_ports:
             p_chk, pr_chk = int(m_ip_p.group(1)), m_ip_p.group(2).lower()
             is_v6_rule = "(v6)" in body
@@ -10896,11 +10881,11 @@ for ln in res.stdout.splitlines():
     if cmt in ("SSH", "SSH Target Port"):
         keep = bool(re.match(rf"^{re.escape(ssh_p)}/tcp(?:\s+\(v6\))?\s+ALLOW\b", body))
     elif cmt == "Hysteria 2":
-        keep = hy2_on and bool(hy2_p) and bool(re.match(rf"^{re.escape(hy2_p)}/udp\s+ALLOW\b", body))
+        keep = hy2_on and bool(hy2_p) and bool(re.match(rf"^(?:0\.0\.0\.0/0\s+)?{re.escape(hy2_p)}/udp\s+ALLOW\b", body))
     elif cmt == "AmneziaWG Native awg0 Base":
-        keep = nawg_on and bool(nawg_p) and bool(re.match(rf"^{re.escape(nawg_p)}/udp\s+ALLOW\b", body))
+        keep = nawg_on and bool(nawg_p) and bool(re.match(rf"^(?:0\.0\.0\.0/0\s+)?{re.escape(nawg_p)}/udp\s+ALLOW\b", body))
     elif cmt == "3X-UI AWG v3.2":
-        keep = awg3_on and bool(awg3_p) and bool(re.match(rf"^{re.escape(awg3_p)}/udp\s+ALLOW\b", body))
+        keep = awg3_on and bool(awg3_p) and bool(re.match(rf"^(?:0\.0\.0\.0/0\s+)?{re.escape(awg3_p)}/udp\s+ALLOW\b", body))
     elif cmt == "AdGuard DNS awg0 UDP":
         keep = agh_on and nawg_on and ("53/udp" in body) and ("awg0" in body)
     elif cmt == "AdGuard DNS awg0 TCP":
@@ -11298,6 +11283,8 @@ set -Eeuo pipefail
 IFS=$'\n\t'
 umask 077
 
+export LC_ALL=C.UTF-8
+export LANG=C.UTF-8
 export DEBIAN_FRONTEND=noninteractive
 export NEEDRESTART_MODE=a
 
@@ -11436,7 +11423,7 @@ done
 patch_awg_compat_sources || true
 apt-get -o DPkg::Lock::Timeout=120 update -q
 apt-get -o DPkg::Lock::Timeout=120 install -y -q "linux-headers-$(uname -r)" 2>/dev/null || true
-_hwe_img=$(dpkg-query -W -f='${Package} ${Status}\n' 'linux-image-generic-hwe-*' 2>/dev/null | awk '/install ok installed/{print $1; exit}' || true)
+_hwe_img=$(dpkg-query -W -f='${Package} ${Status}\n' 'linux-image-generic-hwe-*' 2>/dev/null | awk '/install ok installed/{print $1}' | sort -Vr | head -n1 || true)
 if [ -n "$_hwe_img" ]; then
     apt-get -o DPkg::Lock::Timeout=120 install -y -q "${_hwe_img/linux-image-/linux-headers-}" 2>/dev/null || true
 fi
@@ -11482,6 +11469,7 @@ fi
 if [ "$NGINX_WAS_HELD" -eq 0 ] && dpkg -s nginx >/dev/null 2>&1; then
     apt-mark unhold nginx >/dev/null 2>&1 || true
     NGINX_TEMP_HELD=0
+    trap - ERR EXIT INT TERM
     NGINX_CAND=$(apt-cache policy nginx 2>/dev/null | awk '/Candidate:/{print $2}')
     NGINX_INST=$(apt-cache policy nginx 2>/dev/null | awk '/Installed:/{print $2}')
     if [ -n "$NGINX_CAND" ] && [ "$NGINX_CAND" != "(none)" ] && [ -n "$NGINX_INST" ] && [ "$NGINX_CAND" != "$NGINX_INST" ]; then
@@ -11788,7 +11776,7 @@ fi
     umask 077
     cat << EOF > "$CRED_FILE.tmp"
 =====================================================================
-  УЧЕТНЫЕ ДАННЫЕ ВАШЕГО СЕРВЕРА (Hardened Master Engine v4.2)
+  УЧЕТНЫЕ ДАННЫЕ ВАШЕГО СЕРВЕРА (Hardened Master Engine v4.2.1)
   ОС: $(grep PRETTY_NAME /etc/os-release | cut -d= -f2 | tr -d '"')
   Ядро Xray-core: ${DETECTED_XRAY_VER} (Pinned)
   Nginx Mainline: ${INSTALLED_NGINX_VER} (proxy_http_version 2)
@@ -11843,7 +11831,7 @@ done
 
 echo
 echo -e "${GREEN}=====================================================================${NC}"
-echo -e "${GREEN}  СИСТЕМА УСПЕШНО РАЗВЕРНУТА (v4.2 MyPrivateCloud ULTRA)!            ${NC}"
+echo -e "${GREEN}  СИСТЕМА УСПЕШНО РАЗВЕРНУТА (v4.2.1 MyPrivateCloud ULTRA)!            ${NC}"
 echo -e "${GREEN}=====================================================================${NC}"
 echo -e "  Сайт-маскировка MyPrivateCloud:  ${CYAN}https://${PRIMARY_DOMAIN}/${NC}"
 echo -e "  Скрытый SSO Hub:             ${WHITE}Кнопка «${DECOY_BTN_LABEL}» в правом верхнем углу шапки${NC}"
@@ -14113,7 +14101,7 @@ def run_local_checks(cfg: Cfg) -> List[Check]:
         maj, mn, pat = m_nv
         if maj > 1 or (mn % 2 == 1 and (maj, mn, pat) >= (1, 31, 11)) or (mn % 2 == 0 and (maj, mn, pat) >= (1, 30, 9)):
             ng_patched = True
-    sctp_mod = "sctp" in read_text_safe("/proc/modules")
+    sctp_mod = bool(re.search(r"^sctp\b", read_text_safe("/proc/modules"), re.M))
     sctp_proto = bool(re.search(r"^SCTP\b", read_text_safe("/proc/net/protocols"), re.M | re.I))
     sctp_loaded = sctp_mod or sctp_proto
     modprobe_txt = "".join(read_text_safe(f) for f in glob.glob("/etc/modprobe.d/*.conf") if os.path.isfile(f))
@@ -14359,7 +14347,7 @@ def run_local_checks(cfg: Cfg) -> List[Check]:
         for ln in out_ufw.splitlines():
             if " on " in ln:
                 continue
-            m_r = re.match(r"^\s*(\d+)/(tcp|udp)(\s+\(v6\))?\s+ALLOW\b", ln, re.I)
+            m_r = re.match(r"^\s*(?:(?:0\.0\.0\.0/0|::/0)\s+)?(\d+)/(tcp|udp)(\s+\(v6\))?\s+ALLOW\b", ln, re.I)
             if m_r:
                 rp = int(m_r.group(1))
                 rpr = m_r.group(2).lower()
