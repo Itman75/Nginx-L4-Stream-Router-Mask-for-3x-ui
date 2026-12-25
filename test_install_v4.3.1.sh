@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # ==============================================================================
-# Production AutoSetup Monoscript: Hardened Master Engine v4.3.1 MyPrivateCloud Ultra
+# Production AutoSetup Monoscript: Hardened Master Engine v4.3.2 MyPrivateCloud Ultra
 # Architecture: Single-IP Ultra Enhanced + Native Kernel AmneziaWG (Bare-Metal)
 # Zero-Leak Frontend: My Private Cloud SSO Hub + Modular WebCrypto Plane
 # ==============================================================================
@@ -28,6 +28,7 @@ IFS=$'\n\t'
 # PATCH_AUDIT_V41_1_APPLIED
 # PATCH_AUDIT_V42_1_APPLIED
 # PATCH_AUDIT_V43_1_APPLIED
+# PATCH_AUDIT_V43_2_APPLIED
 umask 077
 
 export LC_ALL=C.UTF-8
@@ -147,7 +148,7 @@ trap 'cleanup $LINENO 143' TERM
 
 clear 2>/dev/null || true
 echo -e "${CYAN}=====================================================================${NC}"
-echo -e "${GREEN}  Hardened Master Engine v4.3.1 (MyPrivateCloud Ultra + Native AmneziaWG)  ${NC}"
+echo -e "${GREEN}  Hardened Master Engine v4.3.2 (MyPrivateCloud Ultra + Native AmneziaWG)  ${NC}"
 echo -e "${CYAN}   Clean Setup / Safe Migration + Nginx L4                              ${NC}"
 echo -e "${WHITE}  3X-UI v3.13.0 + Xray Core v26.12.22 + Nginx 1.31.11+ + ML-KEM-768    ${NC}"
 echo -e "${WHITE}  UDP Defaults: Hy2 (:40443), AWG Native (:41443), AWG v3 (:42443)       ${NC}"
@@ -6261,8 +6262,11 @@ mv -f /etc/nginx/nginx.conf.tmp /etc/nginx/nginx.conf
 chmod 0644 /etc/nginx/nginx.conf 2>/dev/null || true
 
 NGINX_PQ_CURVES_LINE=""
+NGINX_OSSL_VER=$(nginx -V 2>&1 | sed -nE 's/.*(running|built) with OpenSSL ([0-9]+\.[0-9]+\.[0-9]+).*/\2/p' | tail -n1 || true)
 if openssl list -tls-groups 2>/dev/null | grep -qi 'X25519MLKEM768'; then
-    NGINX_PQ_CURVES_LINE="    ssl_ecdh_curve X25519MLKEM768:X25519:prime256v1;"
+    if [ -z "$NGINX_OSSL_VER" ] || dpkg --compare-versions "$NGINX_OSSL_VER" "ge" "3.5.0" 2>/dev/null; then
+        NGINX_PQ_CURVES_LINE="    ssl_ecdh_curve X25519MLKEM768:X25519:prime256v1:secp384r1;"
+    fi
 fi
 
 HAS_IPV6_STACK=0
@@ -7203,7 +7207,7 @@ mkdir -p /etc/systemd/system/x-ui.service.d
 _rw_paths_str="-${XUI_DB_DIR:-/etc/x-ui} -${XUI_LOG_DIR:-/var/log/x-ui} -${XUI_BIN_DIR:-/usr/local/x-ui/bin} -/usr/local/x-ui -/run/x-ui"
 _sysd_ver=$(systemctl --version 2>/dev/null | awk 'NR==1{print $2}' || echo "250")
 cat << EOF_SANDBOX_DROPIN > /etc/systemd/system/x-ui.service.d/10-xui-sandbox.conf.tmp
-# Managed by Hardened Master Engine v4.3.1 (synced with /etc/default/x-ui)
+# Managed by Hardened Master Engine v4.3.2 (synced with /etc/default/x-ui)
 [Service]
 ReadWritePaths=${_rw_paths_str}
 ReadWriteDirectories=${_rw_paths_str}
@@ -12220,7 +12224,7 @@ fi
     umask 077
     cat << EOF > "$CRED_FILE.tmp"
 =====================================================================
-  УЧЕТНЫЕ ДАННЫЕ ВАШЕГО СЕРВЕРА (Hardened Master Engine v4.3.1)
+  УЧЕТНЫЕ ДАННЫЕ ВАШЕГО СЕРВЕРА (Hardened Master Engine v4.3.2)
   ОС: $(grep PRETTY_NAME /etc/os-release | cut -d= -f2 | tr -d '"')
   Панель / Ядро:  3X-UI v${DETECTED_XUI_VER:-3.13.0} + Xray-core ${DETECTED_XRAY_VER}
   Nginx Mainline: ${INSTALLED_NGINX_VER} (proxy_http_version 2)
@@ -12275,7 +12279,7 @@ done
 
 echo
 echo -e "${GREEN}=====================================================================${NC}"
-echo -e "${GREEN}  СИСТЕМА УСПЕШНО РАЗВЕРНУТА (v4.3.1 MyPrivateCloud ULTRA)!            ${NC}"
+echo -e "${GREEN}  СИСТЕМА УСПЕШНО РАЗВЕРНУТА (v4.3.2 MyPrivateCloud ULTRA)!            ${NC}"
 echo -e "${GREEN}=====================================================================${NC}"
 echo -e "  Сайт-маскировка MyPrivateCloud:  ${CYAN}https://${PRIMARY_DOMAIN}/${NC}"
 echo -e "  Скрытый SSO Hub:             ${WHITE}Кнопка «${DECOY_BTN_LABEL}» в правом верхнем углу шапки${NC}"
@@ -12798,14 +12802,14 @@ def raw_hello(
     ab = struct.pack(">H", len(al)) + al
     exts.append(struct.pack(">HH", 0x0010, len(ab)) + ab)
     if pq_mode == "mlkem":
-        gr = struct.pack(">HHHH", 0x11EC, 0x001D, 0x0017, 0x0018)
+        gr = struct.pack(">5H", 0x11EC, 0x001D, 0x0017, 0x0018, 0x0019)
     elif pq_mode == "kyber_draft":
-        gr = struct.pack(">HHHH", 0x6399, 0x001D, 0x0017, 0x0018)
+        gr = struct.pack(">5H", 0x6399, 0x001D, 0x0017, 0x0018, 0x0019)
     else:
-        gr = struct.pack(">HHH", 0x001D, 0x0017, 0x0018)
+        gr = struct.pack(">4H", 0x001D, 0x0017, 0x0018, 0x0019)
     exts.append(struct.pack(">HHH", 0x000A, len(gr) + 2, len(gr)) + gr)
     exts.append(struct.pack(">HHBB", 0x000B, 2, 1, 0))
-    sg = struct.pack(">HHH", 0x0403, 0x0804, 0x0401)
+    sg = struct.pack(">9H", 0x0403, 0x0503, 0x0603, 0x0804, 0x0805, 0x0806, 0x0401, 0x0501, 0x0601)
     exts.append(struct.pack(">HHH", 0x000D, len(sg) + 2, len(sg)) + sg)
     if t13:
         sv = struct.pack(">HH", 0x0304, 0x0303)
@@ -12847,11 +12851,16 @@ def raw_hello(
     return struct.pack(">BHH", 0x16, rver, len(hs)) + hs
 
 
+HRR_RANDOM = bytes.fromhex("cf21ad74e59a6111be1d8c021e65b891c2a211167abb8c5e079e09e2c8a8339c")
+
+
 def parse_server_hello_meta(raw: bytes) -> Dict[str, str]:
     meta: Dict[str, str] = {}
     if len(raw) < 44 or raw[0] != 0x16 or raw[5] != 0x02:
         return meta
     try:
+        if raw[11:43] == HRR_RANDOM:
+            meta["is_hrr"] = "1"
         hs_len = int.from_bytes(raw[6:9], "big")
         end = min(len(raw), 9 + hs_len)
         pos = 9 + 2 + 32
@@ -12975,6 +12984,7 @@ def sclient_fingerprint(ip: str, sni: str) -> Dict[str, str]:
         except Exception:
             pass
     st_pq, _, _, sh_meta = tls_probe_raw(ip, raw_hello(sni, t13=True, pq_mode="mlkem"), 3.0)
+    info["raw_pq_status"] = st_pq
     if st_pq == "SERVER_HELLO":
         if "key_share" in sh_meta:
             info["pq_key_share"] = sh_meta["key_share"]
@@ -13581,9 +13591,12 @@ def run_remote_checks(cfg: Cfg) -> List[Check]:
                             der_sz += len(base64.b64decode("".join(p_b64.split())))
                         except Exception:
                             pass
+                    ca_pairs = re.findall(r"^\s*[1-9]\d*\s+s:(.+?)\r?\n\s+i:(.+?)\r?$", out_sc, re.M)
+                    has_self_root = any(s.strip() == i.strip() for s, i in ca_pairs)
                     chain_info.append(f"{chk_d}:{len(pems)}cert/{der_sz}B")
-                    if der_sz > 6000 or len(pems) > 3:
-                        chain_warns.append(f"{chk_d}({len(pems)}/{der_sz}B)")
+                    if der_sz > 6000 or len(pems) > 4 or has_self_root:
+                        tag_sr = "/self-root" if has_self_root else ""
+                        chain_warns.append(f"{chk_d}({len(pems)}/{der_sz}B{tag_sr})")
             if chain_info:
                 items.append(
                     Check(
@@ -13592,7 +13605,9 @@ def run_remote_checks(cfg: Cfg) -> List[Check]:
                         "Размер TLS-цепочки сертификатов (Anti-Fragmentation)",
                         "LOW",
                         "WARN" if chain_warns else "PASS",
-                        f"Слишком длинная цепочка (>6KB или >3 cert): {chain_warns}" if chain_warns else f"Компактная цепочка: {', '.join(chain_info)}",
+                        f"Аномальная цепочка (>6KB, >4 cert или self-root): {chain_warns}"
+                        if chain_warns
+                        else f"Компактная цепочка: {', '.join(chain_info)}",
                         "Проверьте fullchain.pem (уберите лишний root-сертификат из цепочки)" if chain_warns else "",
                         pub_title="Размер TLS-цепочки сертификатов",
                     )
@@ -13601,18 +13616,42 @@ def run_remote_checks(cfg: Cfg) -> List[Check]:
         fp_main = sclient_fingerprint(cfg.ip, cfg.p_dom)
         st_kyb_old, _, _, sh_kyb_old = tls_probe_raw(cfg.ip, raw_hello(cfg.p_dom, t13=True, pq_mode="kyber_draft"), cfg.to)
         pq_ks_main = fp_main.get("pq_key_share") or fp_main.get("temp_key") or "unknown"
-        kyb_draft_used = st_kyb_old == "SERVER_HELLO" and sh_kyb_old.get("key_share") == "X25519Kyber768Draft00"
+        raw_pq_st = fp_main.get("raw_pq_status", "N/A")
+        kyb_draft_used = (
+            st_kyb_old == "SERVER_HELLO"
+            and sh_kyb_old.get("is_hrr") != "1"
+            and sh_kyb_old.get("key_share") == "X25519Kyber768Draft00"
+        )
+        nginx_ossl_ver = ""
+        if cfg.mode == "local" and shutil.which("nginx"):
+            _, _, nv_full = cmd(["nginx", "-V"], 3)
+            m_ossl_all = re.findall(r"(?:running|built) with OpenSSL (\d+\.\d+\.\d+)", nv_full or "")
+            if m_ossl_all:
+                nginx_ossl_ver = m_ossl_all[-1]
+        ossl_t = parse_semver(nginx_ossl_ver) if nginx_ossl_ver else None
+        ossl_pq_capable = (ossl_t is None) or (ossl_t >= (3, 5, 0))
+        pq_missing = "MLKEM" not in pq_ks_main.upper()
+        raw_pq_bad = raw_pq_st not in ("SERVER_HELLO", "N/A")
+        r206_st = "FAIL" if raw_pq_bad else ("WARN" if (kyb_draft_used or pq_missing) else "PASS")
+        r206_sev = "HIGH" if raw_pq_bad else ("LOW" if (pq_missing and not ossl_pq_capable and not kyb_draft_used) else "MEDIUM")
+        if raw_pq_bad:
+            r206_fix = f"PQ ClientHello отклонён сервером ({raw_pq_st}); проверьте supported_groups и signature_algorithms в Nginx"
+        elif pq_missing and not ossl_pq_capable:
+            r206_fix = f"Nginx слинкован с OpenSSL {nginx_ossl_ver} (< 3.5): L7 без 0x11EC (на Xray xHTTP/REALITY ML-KEM-768 активен). Для PQ на L7 требуется Debian 13 / Ubuntu 26.04+"
+        elif pq_missing:
+            r206_fix = "Настройте ssl_ecdh_curve X25519MLKEM768:X25519:prime256v1:secp384r1; (OpenSSL >= 3.5)"
+        else:
+            r206_fix = ""
+        ossl_note = f" [Nginx OpenSSL {nginx_ossl_ver}]" if nginx_ossl_ver else ""
         items.append(
             Check(
                 "R2-06",
                 "R2. TLS Oracle (GFW / ТСПУ / Censys)",
                 "PQ TLS X25519MLKEM768 (0x11EC) и JA4S-профиль Main",
-                "MEDIUM",
-                "WARN" if (kyb_draft_used or "MLKEM" not in pq_ks_main.upper()) else "PASS",
-                f"PQ_KeyShare={pq_ks_main}, Draft00_0x6399={'USED' if kyb_draft_used else 'REJECTED'}, Cipher={fp_main.get('cipher') or fp_main.get('sh_cipher')}, ALPN={fp_main.get('alpn')}",
-                "Настройте ssl_ecdh_curve X25519MLKEM768:X25519:prime256v1 (OpenSSL >= 3.5)"
-                if "MLKEM" not in pq_ks_main.upper()
-                else "",
+                r206_sev,
+                r206_st,
+                f"PQ_KeyShare={pq_ks_main} (raw={raw_pq_st}), Draft00_0x6399={'USED' if kyb_draft_used else 'REJECTED'}, Cipher={fp_main.get('cipher') or fp_main.get('sh_cipher')}, ALPN={fp_main.get('alpn')}{ossl_note}",
+                r206_fix,
                 pub_title="PQ TLS X25519MLKEM768 и профиль JA4S",
             )
         )
@@ -13634,7 +13673,7 @@ def run_remote_checks(cfg: Cfg) -> List[Check]:
 
             fp_steal = sclient_fingerprint(cfg.ip, cfg.steals[0])
             if fp_main and fp_steal:
-                mism = [k for k in ("cipher", "temp_key", "alpn", "pq_key_share", "sh_exts") if fp_main.get(k) != fp_steal.get(k)]
+                mism = [k for k in ("cipher", "temp_key", "alpn", "pq_key_share", "sh_exts", "raw_pq_status") if fp_main.get(k) != fp_steal.get(k)]
                 items.append(
                     Check(
                         "R2-05",
@@ -14661,7 +14700,7 @@ def run_local_checks(cfg: Cfg) -> List[Check]:
                     f"Критические ошибки БД: {db_err_l8}"
                     if db_err_l8
                     else (f"Замечания БД: {db_warn_l8}" if db_warn_l8 else "integrity_check=ok, сирот=0, remarkTemplate и схема 3X-UI согласованы."),
-                    "Выполните санацию x-ui.db / обновление через install_v4.3.1.sh" if (db_err_l8 or db_warn_l8) else "",
+                    "Выполните санацию x-ui.db / обновление через install_v4.3.2.sh" if (db_err_l8 or db_warn_l8) else "",
                     pub_title="Целостность БД x-ui.db и паритет 3X-UI",
                 )
             )
