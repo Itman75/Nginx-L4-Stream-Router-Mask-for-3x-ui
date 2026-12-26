@@ -273,7 +273,6 @@ systemctl --failed --no-pager && \
 ```bash
 bash <(curl -fsSL https://raw.githubusercontent.com/Itman75/Nginx-L4-Stream-Router-Mask-for-3x-ui/main/install.sh)
 ```
-*(Либо через загрузку с вашего репозитория по `curl -fsSL ...`.)*
 
 ### Основные шаги интерактивного мастера
 
