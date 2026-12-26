@@ -428,9 +428,9 @@ bash <(curl -fsSL https://raw.githubusercontent.com/Itman75/Nginx-L4-Stream-Rout
     "realitySettings": {
       "show": false,
       "xver": 0,
-      "target": "www.tixeo.com:443",
-      "dest": "www.tixeo.com:443",
-      "serverNames": ["www.tixeo.com"],
+      "target": "сторонний sni:443",
+      "dest": "сторонний sni:443",
+      "serverNames": ["сторонний sni"],
       "privateKey": "ANONYMIZED_REALITY_PRIVATE_KEY",
       "minClientVer": "0.0.0",
       "maxClientVer": "",
@@ -440,7 +440,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/Itman75/Nginx-L4-Stream-Rout
       "settings": {
         "publicKey": "ANONYMIZED_REALITY_PUBLIC_KEY",
         "fingerprint": "firefox",
-        "serverName": "www.tixeo.com",
+        "serverName": "сторонний sni",
         "shortId": "0123456789abcdef",
         "spiderX": "/",
         "mldsa65Verify": ""
@@ -452,7 +452,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/Itman75/Nginx-L4-Stream-Rout
         "dest": "edge.yourdomain.online",
         "port": 443,
         "forceTls": "same",
-        "sni": "www.tixeo.com",
+        "sni": "сторонний sni",
         "remark": "REALITY Classic (www.tixeo.com)"
       }
     ]
