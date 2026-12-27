@@ -8,30 +8,6 @@
 
 set -Eeuo pipefail
 IFS=$'\n\t'
-# PATCH_STEP1_APPLIED
-# PATCH_STEP2_APPLIED
-# PATCH_STEP3_APPLIED
-# PATCH_STEP4_APPLIED
-# PATCH_STEP5_APPLIED
-# PATCH_STEP6_ZRAM_APPLIED
-# PATCH_STEP7_MICRO512_APPLIED
-# PATCH_STEP8_ZRAM_NS_APPLIED
-# PATCH_STEP9_REALITL_APPLIED
-# PATCH_STEP10_ZRAM_RESTART_APPLIED
-# PATCH_STEP11_ZRAM1500_APPLIED
-# PATCH_STEP12_ROUTING_FIX_APPLIED
-# PATCH_INSTALL_STEAL_AGH_FILTER_APPLIED
-# PATCH_STEP16_XHTTP_H2_SPEED_APPLIED
-# PATCH_STEP17_R406_L101_APPLIED
-# PATCH_STEP14_SAFE_SNI_APPLIED
-# PATCH_STEP15_MULTINODE_TAG_APPLIED
-# PATCH_AUDIT_V41_1_APPLIED
-# PATCH_AUDIT_V42_1_APPLIED
-# PATCH_AUDIT_V43_1_APPLIED
-# PATCH_AUDIT_V43_2_APPLIED
-# PATCH_DUAL_IP_V44_0_APPLIED
-# PATCH_AUDIT_V44_1_APPLIED
-# PATCH_AUDIT_V44_2_APPLIED
 umask 077
 
 export LC_ALL=C.UTF-8
@@ -8366,8 +8342,9 @@ routing_rules = [
 
 direct_dns_ips = ["127.0.0.1"]
 dns_ob_tag = "direct-local" if use_sendthrough else "direct"
+dns_rule_tag = "mpc-dns-local" if use_sendthrough else "xui-dns-allow"
 if enable_agh:
-    routing_rules.append({"ip": direct_dns_ips, "outboundTag": dns_ob_tag, "port": "53", "ruleTag": "xui-dns-allow", "type": "field"})
+    routing_rules.append({"ip": direct_dns_ips, "outboundTag": dns_ob_tag, "port": "53", "ruleTag": dns_rule_tag, "type": "field"})
 routing_rules.append({"ip": ["geoip:private"], "outboundTag": "blocked", "type": "field"})
 routing_rules.append({"outboundTag": "blocked", "protocol": ["bittorrent"], "type": "field"})
 
@@ -8476,7 +8453,7 @@ if existing_tpl_row and existing_tpl_row[0] and install_mode == "2":
                             r_item[rk] = kept_vals
                         else:
                             r_item.pop(rk, None)
-            if r_item.get("ruleTag") == "xui-dns-allow" and isinstance(r_item.get("ip"), list):
+            if r_item.get("ruleTag") in ("xui-dns-allow", "mpc-dns-local") and isinstance(r_item.get("ip"), list):
                 r_item["ip"] = [x for x in r_item["ip"] if str(x).strip() != "10.9.0.1"]
             if r_item.get("type", "field") == "field" and not _has_rule_cond(r_item):
                 continue
@@ -8484,16 +8461,24 @@ if existing_tpl_row and existing_tpl_row[0] and install_mode == "2":
         rules = cleaned_rules
         if enable_agh:
             current_tpl["dns"] = dns_config
-            rules = [r for r in rules if not (isinstance(r, dict) and r.get("ruleTag") == "xui-dns-allow")]
-            has_dns_rule = any(
-                isinstance(r, dict)
-                and isinstance(r.get("ip"), list)
-                and "127.0.0.1" in r["ip"]
-                and str(r.get("port", "")) == "53"
-                for r in rules
+            rules = [
+                r for r in rules
+                if not (isinstance(r, dict) and r.get("ruleTag") in ("xui-dns-allow", "mpc-dns-local"))
+            ]
+            for r_chk in rules:
+                if (
+                    isinstance(r_chk, dict)
+                    and isinstance(r_chk.get("ip"), list)
+                    and "127.0.0.1" in r_chk["ip"]
+                    and str(r_chk.get("port", "")) == "53"
+                ):
+                    r_chk["outboundTag"] = dns_ob_tag
+            api_idx = next(
+                (i for i, r_a in enumerate(rules) if isinstance(r_a, dict) and r_a.get("inboundTag") == ["api"]),
+                -1,
             )
-            if not has_dns_rule:
-                rules.insert(0, {"ip": direct_dns_ips, "outboundTag": dns_ob_tag, "port": "53", "ruleTag": "xui-dns-allow", "type": "field"})
+            ins_at = api_idx + 1 if api_idx >= 0 else 0
+            rules.insert(ins_at, {"ip": direct_dns_ips, "outboundTag": dns_ob_tag, "port": "53", "ruleTag": dns_rule_tag, "type": "field"})
         else:
             current_tpl["dns"] = {}
             rules = [
@@ -8501,7 +8486,7 @@ if existing_tpl_row and existing_tpl_row[0] and install_mode == "2":
                 if not (
                     isinstance(r, dict)
                     and (
-                        r.get("ruleTag") == "xui-dns-allow"
+                        r.get("ruleTag") in ("xui-dns-allow", "mpc-dns-local")
                         or (isinstance(r.get("ip"), list) and "127.0.0.1" in r["ip"] and str(r.get("port", "")) == "53")
                     )
                 )
@@ -8611,7 +8596,11 @@ def register_or_get_inbound(ctx, port, proto, tag, remark, s_obj_def, st_obj_def
         _port_r = cur.fetchone()
         if _port_r and _port_r[0] not in active_inbound_ids:
             row = _port_r
-    sniff = json.dumps({"enabled": True, "destOverride": ["http", "tls", "quic"], "routeOnly": True})
+    _sniff_enable_agh = ctx["enable_agh"] if "enable_agh" in ctx else (os.environ.get("ENABLE_AGH", "0").strip() == "1")
+    if _sniff_enable_agh:
+        sniff = json.dumps({"enabled": True, "destOverride": ["http", "tls", "quic"], "routeOnly": True})
+    else:
+        sniff = json.dumps({"enabled": True, "destOverride": ["http", "tls", "quic", "fakedns"]})
 
     if row and install_mode == "2":
         inbound_id = row[0]
@@ -8971,7 +8960,8 @@ ctx = {
     "active_inbound_ids": active_inbound_ids,
     "new_inbound_ids": new_inbound_ids,
     "panel_guid": panel_guid,
-    "agh_domain": os.environ.get("AGH_DOMAIN", "").strip().lower()
+    "agh_domain": os.environ.get("AGH_DOMAIN", "").strip().lower(),
+    "enable_agh": os.environ.get("ENABLE_AGH", "0").strip() == "1"
 }
 
 ib1_id = None
@@ -16074,8 +16064,18 @@ def run_local_checks(cfg: Cfg) -> List[Check]:
                 d1_bad.append(f"SNI:{node_dom}->IP1")
             if cfg.steals and tls_probe_raw(adm_t_ip, raw_hello(cfg.steals[0], t13=True), 2.0)[0] == "SERVER_HELLO":
                 d1_bad.append(f"SNI:{cfg.steals[0]}->IP1")
-            items.append(Check("D1-01", "D1. Изоляция Dual-IP (Admin IP1 vs VPN IP2)", "Изоляция IP1 от VPN-портов и доменов нод", "HIGH",
-                "FAIL" if d1_bad else "PASS", f"Утечки на IP1: {d1_bad}" if d1_bad else "На IP1 закрыты VPN UDP-порты и отклоняются SNI нод.", pub_title="Изоляция Management IP1 от VPN"))
+            rc_sh_d1, out_sh_d1, _ = cmd(["sshd", "-T"], 4)
+            m_sp_d1 = re.search(r"^port\s+(\d+)\b", out_sh_d1, re.M | re.I) if rc_sh_d1 == 0 else None
+            if m_sp_d1:
+                ssh_p_d1 = m_sp_d1.group(1)
+                rc_ufw_d1, out_ufw_d1, _ = cmd(["ufw", "status"], 4)
+                if rc_ufw_d1 == 0 and "Status: active" in out_ufw_d1:
+                    for uln in out_ufw_d1.splitlines():
+                        if re.match(rf"^\s*{re.escape(ssh_p_d1)}/tcp(?:\s+\(v6\))?\s+ALLOW\b", uln, re.I) or re.match(rf"^\s*{re.escape(vpn_t_ip)}\s+{re.escape(ssh_p_d1)}/tcp\s+ALLOW\b", uln, re.I):
+                            d1_bad.append(f"UFW_SSH_exposed_IP2:{ssh_p_d1}/tcp")
+                            break
+            items.append(Check("D1-01", "D1. Изоляция Dual-IP (Admin IP1 vs VPN IP2)", "Изоляция IP1 от VPN и IP2 от SSH", "HIGH",
+                "FAIL" if d1_bad else "PASS", f"Утечки изоляции: {d1_bad}" if d1_bad else "На IP1 закрыты VPN UDP/SNI нод, на IP2 закрыт SSH в UFW.", pub_title="Изоляция Management IP1 и SSH на IP2"))
             d2_bad: List[str] = []
             for p_chk in [cfg.p_dom] + ([cfg.agh_dom] if cfg.agh_dom else []):
                 if p_chk and tls_probe_raw(vpn_t_ip, raw_hello(p_chk, t13=True), 2.0)[0] == "SERVER_HELLO":
@@ -16097,16 +16097,62 @@ def run_local_checks(cfg: Cfg) -> List[Check]:
                 except Exception: pass
             _, v6_g2, _ = cmd(["ip", "-6", "addr", "show", "scope", "global"], 3)
             if v6_g2.strip(): d3_warn.append("global_ipv6_shared_prefix_risk")
-            items.append(Check("D1-03", "D1. Изоляция Dual-IP (Admin IP1 vs VPN IP2)", "Несвязываемость Favicon (IP1 vs IP2) и отсутствие общего IPv6", "MEDIUM",
-                "WARN" if d3_warn else "PASS", f"Риски корреляции: {d3_warn}" if d3_warn else "Фавиконы на IP1/IP2 уникальны, общий IPv6 отключён.", pub_title="Несвязываемость IP1 и IP2 (Favicon / IPv6)"))
+            if node_dom and cfg.p_dom:
+                def _dom_stem(d_in: str) -> str:
+                    dl = d_in.lower().strip().rstrip(".")
+                    for sfx in DDNS_SFX:
+                        if dl.endswith("." + sfx):
+                            return dl[: -(len(sfx) + 1)].split(".")[-1]
+                    pts = dl.split(".")
+                    return pts[-2] if len(pts) >= 2 else dl
+                ps_d, ns_d = _dom_stem(cfg.p_dom), _dom_stem(node_dom)
+                if ps_d and ns_d and (ps_d == ns_d or (len(ps_d) >= 4 and len(ns_d) >= 4 and (ps_d in ns_d or ns_d in ps_d))):
+                    d3_warn.append(f"shared_domain_stem_ct_risk({ps_d}~{ns_d})")
+            items.append(Check("D1-03", "D1. Изоляция Dual-IP (Admin IP1 vs VPN IP2)", "Несвязываемость Favicon, доменов (CT) и отсутствие общего IPv6", "MEDIUM",
+                "WARN" if d3_warn else "PASS", f"Риски корреляции: {d3_warn}" if d3_warn else "Фавиконы на IP1/IP2 уникальны, общий IPv6 отключён, корни доменов независимы.", pub_title="Несвязываемость IP1 и IP2 (Favicon / CT / IPv6)"))
         d4_err: List[str] = []
         if os.path.exists("/usr/local/x-ui/bin/config.json"):
             try:
                 xc = json.loads(read_text_safe("/usr/local/x-ui/bin/config.json"))
                 d_ob = next((o for o in xc.get("outbounds", []) if isinstance(o, dict) and o.get("tag") == "direct"), {})
                 if d_ob.get("sendThrough") != vpn_t_ip: d4_err.append(f"sendThrough={d_ob.get('sendThrough')}!={vpn_t_ip}")
-                if cfg.en_agh and not any(isinstance(o, dict) and o.get("tag") == "direct-local" for o in xc.get("outbounds", [])):
-                    d4_err.append("missing_direct-local")
+                if cfg.en_agh:
+                    dl_ob = next((o for o in xc.get("outbounds", []) if isinstance(o, dict) and o.get("tag") == "direct-local"), None)
+                    if dl_ob is None:
+                        d4_err.append("missing_direct-local")
+                    elif str(dl_ob.get("sendThrough") or "").strip():
+                        d4_err.append("direct-local_has_sendThrough")
+                    r_list = xc.get("routing", {}).get("rules", [])
+                    first_dns_idx: Optional[int] = None
+                    priv_idx: Optional[int] = None
+                    mpc_dns_idx: Optional[int] = None
+                    xui_dns_idx: Optional[int] = None
+                    for r_i, r_o in enumerate(r_list):
+                        if not isinstance(r_o, dict) or not r_o.get("enabled", True):
+                            continue
+                        r_tag = r_o.get("ruleTag")
+                        if r_tag == "mpc-dns-local" and mpc_dns_idx is None:
+                            mpc_dns_idx = r_i
+                        if r_tag == "xui-dns-allow" and xui_dns_idx is None:
+                            xui_dns_idx = r_i
+                        if priv_idx is None and r_o.get("ip") == ["geoip:private"] and r_o.get("outboundTag") == "blocked":
+                            priv_idx = r_i
+                        if first_dns_idx is None and isinstance(r_o.get("ip"), list) and "127.0.0.1" in r_o["ip"] and str(r_o.get("port", "")) == "53":
+                            first_dns_idx = r_i
+                    if first_dns_idx is None:
+                        d4_err.append("missing_127.0.0.1_dns_rule")
+                    elif r_list[first_dns_idx].get("outboundTag") != "direct-local":
+                        d4_err.append(f"dns_rule_bad_outbound={r_list[first_dns_idx].get('outboundTag')}")
+                    if priv_idx is not None and first_dns_idx is not None and first_dns_idx > priv_idx:
+                        d4_err.append("dns_rule_below_geoip_private")
+                    if mpc_dns_idx is None:
+                        d4_err.append("missing_mpc-dns-local_tag")
+                    elif xui_dns_idx is not None and mpc_dns_idx > xui_dns_idx:
+                        d4_err.append("mpc-dns-local_below_xui-dns-allow")
+                    if shutil.which("dig"):
+                        rc_dg, out_dg, _ = cmd(["dig", "+short", "+time=2", "+tries=1", "google.com", "@127.0.0.1"], 4)
+                        if rc_dg != 0 or not re.search(r"^\d+\.\d+\.\d+\.\d+$", out_dg, re.M):
+                            d4_err.append("agh_127.0.0.1_dns_timeout")
             except Exception: d4_err.append("xray_json_err")
         if cfg.en_nawg or cfg.awg3_p > 0:
             _, nat_out, _ = cmd(["iptables", "-t", "nat", "-S", "HARDENED_NAT"], 3)
