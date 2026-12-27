@@ -1,4 +1,4 @@
-# Hardened Master Engine v4.4.0 (MyPrivateCloud Ultra)
+# Universal Single / Dual IP Master Install v4.4.0 (MyPrivateCloud Ultra)
 
 [![Platform: Ubuntu 22.04+ | Debian 12+ / 13+](https://img.shields.io/badge/Platform-Ubuntu%2022.04%2B%20%7C%20Debian%2012%2B%20%2F%2013%2B-orange.svg)](#)
 [![3X-UI: v3.13.0 | Xray: v26.12.22](https://img.shields.io/badge/3X--UI-v3.13.0%20%7C%20Xray%20v26.12.22-blue.svg)](#)
