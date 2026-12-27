@@ -814,65 +814,50 @@ is_udp_port_free() {
 }
 
 prompt_tcp_port() {
-    local prompt_text="$1"
-    local default_val="$2"
-    local var_name="$3"
-    local mode="${4:-}"
-    local input_val=""
-    local p_val=""
+    local _pr_txt="$1" _pr_def="$2" _pr_var="$3" _pr_mode="${4:-}" _pr_in="" _pr_p=""
     while true; do
-        echo -en "${prompt_text} [${GREEN}${default_val}${NC}]: "
-        read -r input_val
-        p_val=$(echo "${input_val:-$default_val}" | tr -d '[:space:]')
-        if validate_port "$p_val" && is_tcp_port_free "$p_val" "$mode"; then
-            declare -g "$var_name=$p_val"
-            USED_TCP_PORTS_REG+=("$p_val")
+        echo -en "${_pr_txt} [${GREEN}${_pr_def}${NC}]: "
+        read -r _pr_in
+        _pr_p=$(echo "${_pr_in:-$_pr_def}" | tr -d '[:space:]')
+        if validate_port "$_pr_p" && is_tcp_port_free "$_pr_p" "$_pr_mode"; then
+            printf -v "$_pr_var" '%s' "$_pr_p"
+            USED_TCP_PORTS_REG+=("$_pr_p")
             return 0
         fi
-        warn "Порт '$p_val/tcp' некорректен (разрешены 1024-65535), зарезервирован системой или уже занят."
+        warn "Порт '$_pr_p/tcp' некорректен (разрешены 1024-65535), зарезервирован системой или уже занят."
     done
 }
 
 prompt_udp_port() {
-    local prompt_text="$1"
-    local default_val="$2"
-    local var_name="$3"
-    local owner="${4:-}"
-    local input_val=""
-    local p_val=""
+    local _pr_txt="$1" _pr_def="$2" _pr_var="$3" _pr_own="${4:-}" _pr_in="" _pr_p=""
     while true; do
-        echo -en "${prompt_text} [${GREEN}${default_val}${NC}]: "
-        read -r input_val
-        p_val=$(echo "${input_val:-$default_val}" | tr -d '[:space:]')
-        if validate_port "$p_val" && is_udp_port_free "$p_val" "$owner"; then
-            declare -g "$var_name=$p_val"
-            USED_UDP_PORTS_REG+=("$p_val")
+        echo -en "${_pr_txt} [${GREEN}${_pr_def}${NC}]: "
+        read -r _pr_in
+        _pr_p=$(echo "${_pr_in:-$_pr_def}" | tr -d '[:space:]')
+        if validate_port "$_pr_p" && is_udp_port_free "$_pr_p" "$_pr_own"; then
+            printf -v "$_pr_var" '%s' "$_pr_p"
+            USED_UDP_PORTS_REG+=("$_pr_p")
             return 0
         fi
-        warn "Порт '$p_val/udp' некорректен (разрешены 1024-65535), зарезервирован или занят другим туннелем."
+        warn "Порт '$_pr_p/udp' некорректен (разрешены 1024-65535), зарезервирован или занят другим туннелем."
     done
 }
 
 prompt_choice() {
-    local prompt_text="$1"
-    local default_val="$2"
-    local var_name="$3"
+    local _pr_txt="$1" _pr_def="$2" _pr_var="$3"
     shift 3
-    local valid_opts=("$@")
-    local input_val=""
-    local ans=""
-    local opt
+    local _pr_opts=("$@") _pr_in="" _pr_ans="" _pr_opt
     while true; do
-        echo -en "${prompt_text} [${GREEN}${default_val}${NC}]: "
-        read -r input_val
-        ans=$(echo "${input_val:-$default_val}" | tr -d '[:space:]')
-        for opt in "${valid_opts[@]}"; do
-            if [ "$ans" = "$opt" ]; then
-                declare -g "$var_name=$ans"
+        echo -en "${_pr_txt} [${GREEN}${_pr_def}${NC}]: "
+        read -r _pr_in
+        _pr_ans=$(echo "${_pr_in:-$_pr_def}" | tr -d '[:space:]')
+        for _pr_opt in "${_pr_opts[@]}"; do
+            if [ "$_pr_ans" = "$_pr_opt" ]; then
+                printf -v "$_pr_var" '%s' "$_pr_ans"
                 return 0
             fi
         done
-        warn "Некорректный выбор: '$ans'. Допустимые варианты: ${valid_opts[*]}."
+        warn "Некорректный выбор: '$_pr_ans'. Допустимые варианты: ${_pr_opts[*]}."
     done
 }
 
@@ -893,21 +878,17 @@ validate_path_segment() {
 }
 
 prompt_path() {
-    local prompt_text="$1"
-    local default_val="$2"
-    local var_name="$3"
-    local input_val=""
-    local p_val=""
+    local _pr_txt="$1" _pr_def="$2" _pr_var="$3" _pr_in="" _pr_p=""
     while true; do
-        echo -en "${prompt_text} [${GREEN}${default_val}${NC}]: "
-        read -r input_val
-        p_val="${input_val:-$default_val}"
-        p_val=$(echo "$p_val" | tr -d '[:space:]')
-        if validate_path_segment "$p_val"; then
-            declare -g "$var_name=$p_val"
+        echo -en "${_pr_txt} [${GREEN}${_pr_def}${NC}]: "
+        read -r _pr_in
+        _pr_p="${_pr_in:-$_pr_def}"
+        _pr_p=$(echo "$_pr_p" | tr -d '[:space:]')
+        if validate_path_segment "$_pr_p"; then
+            printf -v "$_pr_var" '%s' "$_pr_p"
             break
         fi
-        warn "Недопустимый или зарезервированный путь: '$p_val'. Допустимы латиница, цифры, дефис, подчёркивание и слэш."
+        warn "Недопустимый или зарезервированный путь: '$_pr_p'. Допустимы латиница, цифры, дефис, подчёркивание и слэш."
     done
 }
 
@@ -1044,13 +1025,10 @@ export DEFAULT_IF
 ok "Сетевой WAN-интерфейс ядра (Universal Engine): ${GREEN}${DEFAULT_IF}${NC}"
 
 prompt_default() {
-    local prompt_text="$1"
-    local default_val="$2"
-    local var_name="$3"
-    local input_val=""
-    echo -en "${prompt_text} [${GREEN}${default_val}${NC}]: "
-    read -r input_val
-    declare -g "$var_name=${input_val:-$default_val}"
+    local _pr_txt="$1" _pr_def="$2" _pr_var="$3" _pr_in=""
+    echo -en "${_pr_txt} [${GREEN}${_pr_def}${NC}]: "
+    read -r _pr_in
+    printf -v "$_pr_var" '%s' "${_pr_in:-$_pr_def}"
 }
 
 prompt_yes_no() {
@@ -2171,7 +2149,7 @@ EOF_ADDON_SCAN_DB
     # Сбор параметров Steal-Oneself REALITY
     if [ "$addon_do_steal" -eq 1 ]; then
         while true; do
-            local def_sp p_val db_info db_mode="create"
+            local def_sp p_val="" db_info db_mode="create"
             def_sp=$(_addon_next_free_port 45443)
             while true; do
                 prompt_default "  Локальный порт Xray для Steal-Oneself" "$def_sp" p_val
@@ -2216,7 +2194,7 @@ EOF_ADDON_SCAN_DB
             if ! in_array "cdn.${base_s_dom}" "${ALL_USED_DOMS[@]:-}"; then
                 def_s_dom="cdn.${base_s_dom}"
             fi
-            local doms_csv="" added_s=0 s_dom
+            local doms_csv="" added_s=0 s_dom=""
             echo -e "${CYAN}  Введите Steal-домены для порта $p_val (для завершения — пусто и Enter):${NC}"
             while true; do
                 if [ "$added_s" -eq 0 ]; then
@@ -2267,7 +2245,7 @@ EOF_ADDON_SCAN_DB
             REALITY_SCAN_DONE=1
         fi
         while true; do
-            local def_cp cp_val c_db_info c_db_mode="create"
+            local def_cp cp_val="" c_db_info c_db_mode="create"
             def_cp=$(_addon_next_free_port 46443)
             while true; do
                 prompt_default "  Локальный порт Xray для Classic REALITY" "$def_cp" cp_val
@@ -2312,7 +2290,7 @@ EOF_ADDON_SCAN_DB
             else
                 auto_c_sni=$(benchmark_sni)
             fi
-            local snis_csv="" added_c=0 c_sni
+            local snis_csv="" added_c=0 c_sni=""
             echo -e "${CYAN}  Введите внешние SNI для порта $cp_val (для завершения — пусто и Enter):${NC}"
             while true; do
                 if [ "$added_c" -eq 0 ]; then
@@ -2359,7 +2337,7 @@ EOF_ADDON_SCAN_DB
 
     # Сбор параметров VLESS xHTTP
     if [ "$addon_do_xhttp" -eq 1 ]; then
-        local def_xp xp_val x_db_info x_db_mode="create" x_path_def="Stream-One-Path"
+        local def_xp xp_val="" x_db_info x_db_mode="create" x_path_def="Stream-One-Path"
         def_xp=$(_addon_next_free_port 50443)
         while true; do
             prompt_default "  Внутренний порт инбаунда VLESS xHTTP" "$def_xp" xp_val
@@ -2407,7 +2385,7 @@ EOF_ADDON_SCAN_DB
         if in_array "/${x_path_def}/" "${ALL_USED_PATHS[@]:-}"; then
             x_path_def="Stream-H2-$(openssl rand -hex 3)"
         fi
-        local raw_xp x_clean x_norm x_final_path
+        local raw_xp="" x_clean x_norm x_final_path
         while true; do
             prompt_path "  Секретный URI-путь для xHTTP (например: ${x_path_def})" "$x_path_def" raw_xp
             x_clean="${raw_xp#/}"
@@ -3104,14 +3082,17 @@ EOF_ADDON_PATCH_XHTTP_NGX
     echo -e "${GREEN}  ADD-ON РЕЖИМ ВЫПОЛНЕН УСПЕШНО (Система, SSH, AWG, AGH не тронуты)  ${NC}"
     echo -e "${GREEN}=====================================================================${NC}"
     for itm in "${NEW_STEAL_ITEMS[@]:-}"; do
+        [ -n "$itm" ] || continue
         IFS='|' read -r p_i d_csv d_m <<< "$itm"
         echo -e "  ${WHITE}Steal-Oneself REALITY:${NC} ${GREEN}127.0.0.1:${p_i} | Домены: ${d_csv} (${d_m})${NC}"
     done
     for itm in "${NEW_CLASSIC_ITEMS[@]:-}"; do
+        [ -n "$itm" ] || continue
         IFS='|' read -r p_i d_csv d_m <<< "$itm"
         echo -e "  ${WHITE}Classic REALITY:${NC}       ${GREEN}127.0.0.1:${p_i} | SNI: ${d_csv} (${d_m})${NC}"
     done
     for itm in "${NEW_XHTTP_ITEMS[@]:-}"; do
+        [ -n "$itm" ] || continue
         IFS='|' read -r p_i xp_p d_m <<< "$itm"
         echo -e "  ${WHITE}VLESS xHTTP (ML-KEM):${NC}  ${GREEN}${NODE_DOMAIN}:443 -> 127.0.0.1:${p_i} (Путь: ${xp_p}, ${d_m})${NC}"
     done
