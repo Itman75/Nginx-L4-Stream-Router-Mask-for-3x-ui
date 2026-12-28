@@ -10,6 +10,7 @@ set -Eeuo pipefail
 IFS=$'\n\t'
 umask 077
 # PATCH_ADDON_DECOY_V45_0_APPLIED
+# PATCH_AUDIT_V45_2_APPLIED
 # PATCH_V45_1_TARGETED_APPLIED
 
 ADDON_REQ_REALITY=0
@@ -14751,6 +14752,9 @@ class Cfg:
     adm_loc_ip: str = ""
     vpn_loc_ip: str = ""
     vpn_pub_ip: str = ""
+    x_ports: List[int] = field(default_factory=list)
+    xhttp_paths: List[str] = field(default_factory=list)
+    xui_bin: str = "/usr/local/x-ui/bin"
 
 
 def read_text_safe(path: str) -> str:
@@ -14953,6 +14957,8 @@ def http_sni(
             "-w",
             "\n__META__%{http_code}|%{time_appconnect}|%{http_version}",
         ]
+        if not any(k.lower() == "expect" for k in rh):
+            c.extend(["-H", "Expect:"])
         for k, v in rh.items():
             c.extend(["-H", f"{k}:" if v == "" else f"{k}: {v}"])
         if body is not None:
@@ -14970,8 +14976,17 @@ def http_sni(
             st = int(mv[0]) if mv[0].isdigit() else 0
             rtt = float(mv[1]) * 1000.0 if len(mv) > 1 and mv[1] else 0.0
             ver = f"HTTP/{mv[2]}" if len(mv) > 2 else ("HTTP/1.1" if force_http11 else "HTTP/2")
-            sep = b"\r\n\r\n" if b"\r\n\r\n" in hp else b"\n\n"
-            hr, rb = hp.split(sep, 1) if sep in hp else (hp, b"")
+            while True:
+                sep = b"\r\n\r\n" if b"\r\n\r\n" in hp else (b"\n\n" if b"\n\n" in hp else b"")
+                if not sep:
+                    hr, rb = hp, b""
+                    break
+                hr, rb = hp.split(sep, 1)
+                first_ln = hr.decode("utf-8", "replace").splitlines()[0] if hr else ""
+                if re.match(r"^HTTP/[\d.]+\s+1\d\d\b", first_ln) and rb.startswith(b"HTTP/"):
+                    hp = rb
+                    continue
+                break
             res_h: Dict[str, str] = {}
             for ln in hr.decode("utf-8", "replace").splitlines()[1:]:
                 if ":" in ln:
@@ -15350,7 +15365,19 @@ def validate_awg_params(
 
 
 def discover(args: argparse.Namespace) -> Cfg:
-    has_loc = os.path.exists("/etc/myprivatecloud/config.json") or os.path.exists("/etc/x-ui/x-ui.db")
+    xui_db_dir_env = "/etc/x-ui"
+    xui_bin_dir_env = "/usr/local/x-ui/bin"
+    if os.path.isfile("/etc/default/x-ui"):
+        for dln in read_text_safe("/etc/default/x-ui").splitlines():
+            md = re.match(r"^\s*XUI_(DB|BIN)_FOLDER\s*=\s*(.+?)\s*$", dln)
+            if md:
+                dv = md.group(2).strip().strip('"').strip("'")
+                if dv and md.group(1) == "DB":
+                    xui_db_dir_env = dv
+                elif dv and md.group(1) == "BIN":
+                    xui_bin_dir_env = dv
+    db_cands = list(dict.fromkeys([os.path.join(xui_db_dir_env, "x-ui.db"), "/etc/x-ui/x-ui.db", "/usr/local/x-ui/bin/x-ui.db", "/etc/x-ui/db/x-ui.db"]))
+    has_loc = os.path.exists("/etc/myprivatecloud/config.json") or any(os.path.exists(c) for c in db_cands)
     mode = ("local" if has_loc else "remote") if args.mode == "auto" else args.mode
     env_m: Dict[str, str] = {}
     cfg_j: Dict[str, Any] = {}
@@ -15432,9 +15459,13 @@ def discover(args: argparse.Namespace) -> Cfg:
     xp = args.xhttp_path or ""
     sp = args.sub_path or str(cfg_j.get("sub_path") or env_m.get("SUB_PATH") or "")
     pp = str(cfg_j.get("panel_path") or env_m.get("PANEL_PATH") or "")
-    p_port = int(str(cfg_j.get("panel_port") or env_m.get("PANEL_PORT") or "10443"))
-    s_port = int(str(cfg_j.get("sub_port") or env_m.get("SUB_PORT") or "55443"))
+    _pp_raw = str(cfg_j.get("panel_port") or env_m.get("PANEL_PORT") or "10443").strip()
+    _sp_raw = str(cfg_j.get("sub_port") or env_m.get("SUB_PORT") or "55443").strip()
+    p_port = int(_pp_raw) if _pp_raw.isdigit() else 10443
+    s_port = int(_sp_raw) if _sp_raw.isdigit() else 55443
     x_port = 50443
+    x_ports: List[int] = []
+    xhttp_paths: List[str] = [args.xhttp_path] if args.xhttp_path else []
     x_matched = False
     hy2_p = args.hy2_port
     awg3_p = 0
@@ -15444,7 +15475,7 @@ def discover(args: argparse.Namespace) -> Cfg:
     en_agh = bool(a_dom)
 
     if mode == "local":
-        for cand in ("/etc/x-ui/x-ui.db", "/usr/local/x-ui/bin/x-ui.db", "/etc/x-ui/db/x-ui.db"):
+        for cand in db_cands:
             if os.path.exists(cand):
                 db_p = cand
                 break
@@ -15480,7 +15511,10 @@ def discover(args: argparse.Namespace) -> Cfg:
                 ):
                     st = json.loads(st_raw) if st_raw else {}
                     if pr == "vless" and "xhttpSettings" in st:
-                        p_cand = str(st["xhttpSettings"].get("path", ""))
+                        x_ports.append(int(port))
+                        p_cand = str(st["xhttpSettings"].get("path", "")).strip()
+                        if p_cand and p_cand not in xhttp_paths:
+                            xhttp_paths.append(p_cand)
                         if (not x_matched and not args.xhttp_path) or (args.xhttp_path and p_cand.strip("/") == args.xhttp_path.strip("/")):
                             x_port = int(port)
                             xp = xp or p_cand
@@ -15505,6 +15539,10 @@ def discover(args: argparse.Namespace) -> Cfg:
             if mp:
                 nawg_p = int(mp.group(1))
         en_agh = os.path.exists("/opt/AdGuardHome/AdGuardHome.yaml") and os.path.exists("/etc/nginx/conf.d/03-adguard.conf")
+        if en_agh and not a_dom:
+            _m_ad = re.search(r"server_name\s+([^;\s_]+);", read_text_safe("/etc/nginx/conf.d/03-adguard.conf"))
+            if _m_ad:
+                a_dom = _m_ad.group(1).strip().lower()
 
     if args.awg_ports:
         ap = [int(x.strip()) for x in args.awg_ports.split(",") if x.strip().isdigit()]
@@ -15541,6 +15579,9 @@ def discover(args: argparse.Namespace) -> Cfg:
         adm_loc_ip=adm_loc_ip,
         vpn_loc_ip=vpn_loc_ip,
         vpn_pub_ip=vpn_pub_ip,
+        x_ports=sorted(set(x_ports)),
+        xhttp_paths=[p for p in dict.fromkeys(xhttp_paths) if p],
+        xui_bin=xui_bin_dir_env,
     )
 
 
@@ -15564,12 +15605,13 @@ def run_remote_checks(cfg: Cfg) -> List[Check]:
                 50443, 55443, 62789, 65140, cfg.p_port, cfg.s_port, cfg.x_port,
             ]
             + cfg.r_ports
+            + cfg.x_ports
         )
     )
     intl = {
-        53, 1080, 3000, 3128, 5201, 8088, 9443, 11111, 20443, 45443,
+        53, 1080, 3000, 3128, 5201, 8080, 8088, 8443, 9443, 11111, 20443, 45443,
         46443, 50443, 55443, 62789, 65140, cfg.p_port, cfg.s_port, cfg.x_port,
-    }
+    } | set(cfg.r_ports) | set(cfg.x_ports)
     op_list: List[str] = []
     exp_int: List[str] = []
     for tip in chk_ips:
@@ -15600,10 +15642,12 @@ def run_remote_checks(cfg: Cfg) -> List[Check]:
     )
 
     pl: List[str] = []
-    for pp in (80, 443):
-        _, resp_c, _ = raw_tcp(cfg.ip, pp, b"CONNECT 1.1.1.1:443 HTTP/1.1\r\nHost: 1.1.1.1:443\r\n\r\n", 1.8)
-        if b"200 Connection established" in resp_c:
-            pl.append(str(pp))
+    for tip in chk_ips:
+        pfx = "IP2:" if (is_dual_iso and tip == node_ip) else ""
+        for pp in (80, 443):
+            _, resp_c, _ = raw_tcp(tip, pp, b"CONNECT 1.1.1.1:443 HTTP/1.1\r\nHost: 1.1.1.1:443\r\n\r\n", 1.8)
+            if b"200 Connection established" in resp_c:
+                pl.append(f"{pfx}{pp}")
     items.append(
         Check(
             "R1-02",
@@ -15649,13 +15693,17 @@ def run_remote_checks(cfg: Cfg) -> List[Check]:
         )
     )
 
-    ptr_ip = cfg.pub_ip or cfg.ip
-    try:
-        is_priv_ptr = ipaddress.ip_address(ptr_ip.split("%", 1)[0]).is_private
-        ptr = "PRIVATE_NAT" if is_priv_ptr else socket.gethostbyaddr(ptr_ip)[0]
-    except Exception:
-        ptr = "NXDOMAIN"
-    ddns = [d for d in [cfg.p_dom, cfg.agh_dom] + cfg.steals if d and any(d.endswith(x) for x in DDNS_SFX)]
+    ptr_parts: List[str] = []
+    for _lbl, _pip in ([("IP1", cfg.pub_ip or cfg.ip)] + ([("IP2", cfg.vpn_pub_ip or cfg.vpn_loc_ip)] if is_dual_iso else [])):
+        try:
+            _is_p = ipaddress.ip_address(_pip.split("%", 1)[0]).is_private
+            _pv = "PRIVATE_NAT" if _is_p else socket.gethostbyaddr(_pip)[0]
+        except Exception:
+            _pv = "NXDOMAIN"
+        ptr_parts.append(f"{_lbl}={_pv}" if is_dual_iso else _pv)
+    ptr = ", ".join(ptr_parts)
+    _all_doms_r104 = list(dict.fromkeys([d for d in [cfg.p_dom, cfg.node_dom, cfg.agh_dom] + cfg.steals if d]))
+    ddns = [d for d in _all_doms_r104 if any(d.lower() == x or d.lower().endswith("." + x) for x in DDNS_SFX)]
     items.append(
         Check(
             "R1-04",
@@ -15670,7 +15718,7 @@ def run_remote_checks(cfg: Cfg) -> List[Check]:
 
     aaaa_ips: List[str] = []
     if cfg.p_dom:
-        for d in [x for x in [cfg.p_dom, cfg.agh_dom] + cfg.steals if x]:
+        for d in list(dict.fromkeys([x for x in [cfg.p_dom, cfg.node_dom, cfg.agh_dom] + cfg.steals if x])):
             try:
                 for fam, _, _, _, sa in socket.getaddrinfo(d, None, socket.AF_INET6):
                     addr6 = str(sa[0]).split("%", 1)[0]
@@ -15682,7 +15730,7 @@ def run_remote_checks(cfg: Cfg) -> List[Check]:
     v6_all: List[int] = []
     v6_tls_leak: List[str] = []
     for v6a in aaaa_ips[:4]:
-        for vp in sorted(set([22, 53, 80, 443, 3000, 8088, 9443, 10443, 11111, 20443, 45443, 46443, 50443, 55443, 62789, cfg.p_port, cfg.s_port, cfg.x_port])):
+        for vp in sorted(set([22, 53, 80, 443, 3000, 8080, 8088, 8443, 9443, 10443, 11111, 20443, 45443, 46443, 50443, 55443, 62789, cfg.p_port, cfg.s_port, cfg.x_port] + cfg.r_ports + cfg.x_ports)):
             if vp <= 0:
                 continue
             if tcp_open(v6a, vp, 0.85, socket.AF_INET6)[0]:
@@ -15824,10 +15872,16 @@ def run_remote_checks(cfg: Cfg) -> List[Check]:
     )
 
     if cfg.p_dom:
-        t10, _, _, _ = tls_probe_raw(cfg.ip, raw_hello(cfg.p_dom, 0x0301, 0x0301, False, False, pq_mode="none"), cfg.to)
-        t11, _, _, _ = tls_probe_raw(cfg.ip, raw_hello(cfg.p_dom, 0x0302, 0x0302, False, False, pq_mode="none"), cfg.to)
-        wk, _, _, _ = tls_probe_raw(cfg.ip, raw_hello(cfg.p_dom, 0x0301, 0x0303, False, True, pq_mode="none"), cfg.to)
-        ok_old = all(x != "SERVER_HELLO" for x in (t10, t11, wk))
+        old_evs: List[str] = []
+        ok_old = True
+        for tip, tdom in ([(adm_ip, cfg.p_dom)] + ([(node_ip, node_dom)] if (is_dual_iso and node_dom) else [])):
+            t10, _, _, _ = tls_probe_raw(tip, raw_hello(tdom, 0x0301, 0x0301, False, False, pq_mode="none"), cfg.to)
+            t11, _, _, _ = tls_probe_raw(tip, raw_hello(tdom, 0x0302, 0x0302, False, False, pq_mode="none"), cfg.to)
+            wk, _, _, _ = tls_probe_raw(tip, raw_hello(tdom, 0x0301, 0x0303, False, True, pq_mode="none"), cfg.to)
+            if any(x == "SERVER_HELLO" for x in (t10, t11, wk)):
+                ok_old = False
+            pfx = f"{tdom}:" if is_dual_iso else ""
+            old_evs.append(f"{pfx}T1.0={t10}/T1.1={t11}/Weak={wk}")
         items.append(
             Check(
                 "R2-02",
@@ -15835,7 +15889,7 @@ def run_remote_checks(cfg: Cfg) -> List[Check]:
                 "Отказ TLS 1.0/1.1 и слабых шифров",
                 "HIGH",
                 "PASS" if ok_old else "FAIL",
-                f"TLS1.0={t10}, TLS1.1={t11}, Weak={wk}",
+                "; ".join(old_evs),
                 pub_title="Отказ TLS 1.0/1.1 и слабых шифров",
             )
         )
@@ -15847,24 +15901,32 @@ def run_remote_checks(cfg: Cfg) -> List[Check]:
             if sd_x: doms_tgt.append((node_ip, sd_x))
         pmap: Dict[str, str] = {}
         san_l: List[str] = []
+        tls_bad: List[str] = []
         y_c: List[str] = []
         for tip, d in doms_tgt:
             o13, al13, sans, age = tls_details(tip, d, "1.3", cfg.to)
             o12, _, _, _ = tls_details(tip, d, "1.2", cfg.to)
             pmap[d] = f"T1.3={'OK' if o13 else 'NO'}/T1.2={'OK' if o12 else 'NO'}/ALPN={al13}"
+            if not o13:
+                tls_bad.append(f"{d}:T1.3={al13}")
+            elif al13 != "h2":
+                tls_bad.append(f"{d}:ALPN={al13}")
             if cfg.agh_dom and d != cfg.agh_dom and cfg.agh_dom in sans:
                 san_l.append(f"{d}->{cfg.agh_dom}")
+            if is_dual_iso and d != cfg.p_dom and cfg.p_dom in sans:
+                san_l.append(f"{d}->{cfg.p_dom}")
             if age is not None and age < 7:
                 y_c.append(f"{d}({age}д)")
+        r203_bad = bool(san_l or tls_bad)
         items.append(
             Check(
                 "R2-03",
                 "R2. TLS Oracle (GFW / ТСПУ / Censys)",
                 "Изоляция SAN сертификатов и ALPN h2",
                 "HIGH",
-                "FAIL" if san_l else "PASS",
-                f"Утечка SAN: {san_l}"
-                if san_l
+                "FAIL" if r203_bad else "PASS",
+                f"Проблемы: SAN={san_l}, TLS/ALPN={tls_bad}"
+                if r203_bad
                 else f"SAN изолированы ({', '.join(f'{k}:{v}' for k, v in pmap.items())}); новые CT={y_c or 'нет'}",
                 pub_title="Изоляция SAN сертификатов и ALPN h2",
             )
@@ -15938,34 +16000,42 @@ def run_remote_checks(cfg: Cfg) -> List[Check]:
         )
 
         if cfg.steals:
-            cmp_dom = node_dom if is_dual_iso else cfg.p_dom
-            p12 = "T1.2=OK" in pmap.get(cmp_dom, "")
-            s12 = "T1.2=OK" in pmap.get(cfg.steals[0], "")
+            p12 = "T1.2=OK" in pmap.get(cfg.p_dom, "")
+            t12_diff = [sd_x for sd_x in cfg.steals if ("T1.2=OK" in pmap.get(sd_x, "")) != p12]
+            if is_dual_iso and node_dom and ("T1.2=OK" in pmap.get(node_dom, "")) != p12:
+                t12_diff.append(node_dom)
             items.append(
                 Check(
                     "R2-04",
                     "R2. TLS Oracle (GFW / ТСПУ / Censys)",
-                    "Паритет версий TLS (Main vs Steal-REALITY)",
+                    "Паритет версий TLS (Main vs Steal/Node)",
                     "MEDIUM",
-                    "PASS" if p12 == s12 else "WARN",
-                    f"{cmp_dom} ({pmap.get(cmp_dom, 'N/A')}) vs {cfg.steals[0]} ({pmap.get(cfg.steals[0], 'N/A')})",
+                    "WARN" if t12_diff else "PASS",
+                    f"Расхождение TLS 1.2 у: {t12_diff} ({pmap.get(cfg.p_dom, 'N/A')})"
+                    if t12_diff
+                    else f"Паритет TLS 1.2 ({cfg.p_dom} vs {len(cfg.steals)} steal).",
                     pub_title="Паритет версий TLS (Main vs Steal-REALITY)",
                 )
             )
 
-            fp_steal = sclient_fingerprint(node_ip, cfg.steals[0])
-            if fp_main and fp_steal:
-                mism = [k for k in ("cipher", "temp_key", "alpn", "pq_key_share", "sh_exts", "raw_pq_status") if fp_main.get(k) != fp_steal.get(k)]
+            if fp_main:
+                mism_all: List[str] = []
+                for sd_x in cfg.steals:
+                    fp_steal = sclient_fingerprint(node_ip, sd_x)
+                    if fp_steal:
+                        mism = [k for k in ("cipher", "temp_key", "alpn", "pq_key_share", "sh_exts", "raw_pq_status") if fp_main.get(k) != fp_steal.get(k)]
+                        if mism:
+                            mism_all.append(f"{sd_x}:{mism}")
                 items.append(
                     Check(
                         "R2-05",
                         "R2. TLS Oracle (GFW / ТСПУ / Censys)",
                         "JA4S/TLS Stack Паритет (Шифр / KeyShare / PQ 0x11EC)",
                         "MEDIUM",
-                        "WARN" if mism else "PASS",
-                        f"Отличие {mism}: Main={fp_main} vs Steal={fp_steal}"
-                        if mism
-                        else f"Паритет 100%: Cipher={fp_main.get('cipher')}, PQ={fp_main.get('pq_key_share')}, ALPN={fp_main.get('alpn')}",
+                        "WARN" if mism_all else "PASS",
+                        f"Отличия: {mism_all}"
+                        if mism_all
+                        else f"Паритет 100% ({len(cfg.steals)} steal): Cipher={fp_main.get('cipher')}, PQ={fp_main.get('pq_key_share')}, ALPN={fp_main.get('alpn')}",
                         pub_title="TLS Stack / PQ KeyShare / JA4S Паритет",
                     )
                 )
@@ -16034,29 +16104,32 @@ def run_remote_checks(cfg: Cfg) -> List[Check]:
         )
 
     if cfg.steals and cfg.p_dom:
-        sd = cfg.steals[0]
         c_bad: List[str] = []
         b_bad: List[str] = []
-        for sh in list(dict.fromkeys([x for x in (cfg.p_dom, node_dom, cfg.agh_dom) if x])):
-            for pp in ["/", cfg.panel_p or "/api/v1/myprivatecloud/auth", cfg.xhttp_p or "/"]:
-                try:
-                    sc, _, bc, _, _ = http_sni(node_ip, sd, "GET", pp, {"Host": sh}, to=cfg.to)
-                    if sc == 200 or b"3x-ui" in bc.lower() or b"adguard" in bc.lower():
-                        c_bad.append(f"{sh}{pp}->{sc}")
-                    if any(sig.encode("ascii") in bc.lower() for sig in BANNERS):
-                        b_bad.append(f"{sh}->{sc}")
-                except Exception:
-                    pass
+        c_err: List[str] = []
+        _r33_paths = list(dict.fromkeys(["/", cfg.panel_p or "/api/v1/myprivatecloud/auth", cfg.xhttp_p or "/"]))
+        for sd in cfg.steals:
+            for sh in list(dict.fromkeys([x for x in (cfg.p_dom, node_dom, cfg.agh_dom) if x])):
+                for pp in _r33_paths:
+                    try:
+                        sc, _, bc, _, _ = http_sni(node_ip, sd, "GET", pp, {"Host": sh}, to=cfg.to)
+                        if sc == 200 or b"3x-ui" in bc.lower() or b"adguard" in bc.lower():
+                            c_bad.append(f"{sd}:{sh}{pp}->{sc}")
+                        if any(sig.encode("ascii") in bc.lower() for sig in BANNERS):
+                            b_bad.append(f"{sd}:{sh}->{sc}")
+                    except Exception as ex:
+                        c_err.append(f"{sd}:{sh}{pp}:{type(ex).__name__}")
+        _r33_st = "FAIL" if (c_bad or b_bad) else ("WARN" if c_err else "PASS")
         items.append(
             Check(
                 "R3-03",
                 "R3. Активные зонды DPI / GFW / ТСПУ",
-                f"Host/SNI Confusion на Fallback ({sd})",
+                f"Host/SNI Confusion на Fallback ({len(cfg.steals)} steal)",
                 "CRITICAL",
-                "FAIL" if (c_bad or b_bad) else "PASS",
+                _r33_st,
                 f"Пробой={c_bad}; Баннеры={b_bad}"
                 if (c_bad or b_bad)
-                else f"Подмена Host внутри SNI={sd} полностью изолирована.",
+                else (f"Ошибки зондирования (непроверено): {c_err[:3]}" if c_err else f"Подмена Host изолирована на всех {len(cfg.steals)} Steal-доменах."),
                 "Проверьте listen 127.0.0.1:9443 и error_page 421/429",
                 pub_title="Host/SNI Confusion на Fallback (Steal-REALITY)",
             )
@@ -16079,17 +16152,21 @@ def run_remote_checks(cfg: Cfg) -> List[Check]:
         except Exception:
             pass
 
-        st_sh, ms_sh, sz_sh, _ = tls_probe_raw(node_ip, raw_hello(sd, t13=True, pq_mode="mlkem"), cfg.to)
-        ok_rep = st_sh == "SERVER_HELLO" and sz_sh >= 120
+        r35_bad: List[str] = []
+        r35_evs: List[str] = []
+        for sd_x in cfg.steals:
+            st_sh, ms_sh, sz_sh, _ = tls_probe_raw(node_ip, raw_hello(sd_x, t13=True, pq_mode="mlkem"), cfg.to)
+            r35_evs.append(f"{sd_x}:{st_sh}({sz_sh}B/{ms_sh:.0f}ms)")
+            if not (st_sh == "SERVER_HELLO" and sz_sh >= 120):
+                r35_bad.append(sd_x)
         items.append(
             Check(
                 "R3-05",
                 "R3. Активные зонды DPI / GFW / ТСПУ",
                 "REALITY Fallback & Post-Handshake Probe (Steal PQ)",
                 "HIGH",
-                "PASS" if ok_rep else "FAIL",
-                f"Невалидная PQ-сессия REALITY -> {st_sh} ({sz_sh}B за {ms_sh:.1f}ms)"
-                + ("" if ok_rep else " (сбой fallback-ретрансляции!)"),
+                "FAIL" if r35_bad else "PASS",
+                f"PQ Fallback: {', '.join(r35_evs)}" + (f" (сбой: {r35_bad})" if r35_bad else ""),
                 pub_title="REALITY Fallback & Post-Handshake Probe (PQ)",
             )
         )
@@ -16098,11 +16175,18 @@ def run_remote_checks(cfg: Cfg) -> List[Check]:
         try:
             sm, mh, mb, _, vm = http_sni(cfg.ip, cfg.p_dom, "GET", "/", to=cfg.to)
             st_ok = True
-            st_inf = ""
-            if cfg.steals:
-                ss, _, sb_steal, _, _ = http_sni(node_ip, cfg.steals[0], "GET", "/", to=cfg.to)
-                st_ok = ss == 200 and b"/api/v1/myprivatecloud/" not in sb_steal
-                st_inf = f", Steal={ss}"
+            st_parts: List[str] = []
+            if is_dual_iso and node_dom:
+                snd, _, sb_nd, _, _ = http_sni(node_ip, node_dom, "GET", "/", to=cfg.to)
+                if snd != 200 or b"/api/v1/myprivatecloud/" in sb_nd:
+                    st_ok = False
+                st_parts.append(f"Node={snd}")
+            for sd_x in cfg.steals:
+                ss, _, sb_steal, _, _ = http_sni(node_ip, sd_x, "GET", "/", to=cfg.to)
+                if ss != 200 or b"/api/v1/myprivatecloud/" in sb_steal:
+                    st_ok = False
+                st_parts.append(f"{sd_x}={ss}")
+            st_inf = (", " + ", ".join(st_parts)) if st_parts else ""
             items.append(
                 Check(
                     "R4-01",
@@ -16217,7 +16301,7 @@ def run_remote_checks(cfg: Cfg) -> List[Check]:
                 except Exception:
                     pass
             kws = [f"{sn}:'{kw}'" for sn, tx in texts for kw in VPN_KWS if kw in tx.lower()]
-            allowed_hosts = {cfg.p_dom, "privatecloud.internal", "www.w3.org"} | set(cfg.steals)
+            allowed_hosts = {h for h in (cfg.p_dom, cfg.node_dom, cfg.agh_dom, "privatecloud.internal", "www.w3.org") if h} | set(cfg.steals)
             cdns: List[str] = []
             for sn, tx in texts:
                 for u in re.findall(r"(?:https?|wss?)://([a-zA-Z0-9.-]+)", tx):
@@ -16274,11 +16358,13 @@ def run_remote_checks(cfg: Cfg) -> List[Check]:
                 )
             )
 
-            scan_seq = [http_sni(cfg.ip, cfg.p_dom, "GET", f"/rnd-uniform-probe-{i}", to=2.0)[0] for i in range(6)]
+            _u_ip = node_ip if (is_dual_iso and node_dom) else cfg.ip
+            _u_dom = node_dom if (is_dual_iso and node_dom) else cfg.p_dom
+            scan_seq = [http_sni(_u_ip, _u_dom, "GET", f"/rnd-uniform-probe-{i}", to=2.0)[0] for i in range(6)]
             x_seq: List[int] = []
-            if cfg.xhttp_p:
-                xp_u = "/" + cfg.xhttp_p.strip("/") + "/"
-                x_seq = [http_sni(cfg.ip, cfg.p_dom, "GET", xp_u, to=2.0)[0] for _ in range(6)]
+            for _xp_raw in list(dict.fromkeys([p for p in (cfg.xhttp_paths or ([cfg.xhttp_p] if cfg.xhttp_p else [])) if p and p.strip("/")])):
+                xp_u = "/" + _xp_raw.strip("/") + "/"
+                x_seq.extend(http_sni(node_ip, node_dom, "GET", xp_u, to=2.0)[0] for _ in range(3))
             uni_ok = all(c == 404 for c in scan_seq) and (not x_seq or all(c == 404 for c in x_seq))
             items.append(
                 Check(
@@ -16329,7 +16415,8 @@ def run_remote_checks(cfg: Cfg) -> List[Check]:
             sp_nodes = http_sni(cfg.ip, cfg.p_dom, "GET", "/api/v1/myprivatecloud/storage/nodes", spoof_h, to=cfg.to)[0]
             ip_leaks: List[str] = []
             chk_tokens = list(dict.fromkeys([x for x in (cfg.ip, cfg.pub_ip, cfg.adm_loc_ip, cfg.vpn_loc_ip, cfg.vpn_pub_ip, "127.0.0.1", "10.8.1.", "10.9.0.") if x]))
-            port_pat = re.compile(r":(?:10443|55443|50443|20443|8088|9443|62789|11111|3000)\b")
+            _dyn_ports = sorted({10443, 55443, 50443, 20443, 8088, 9443, 62789, 11111, 3000, cfg.p_port, cfg.s_port, cfg.x_port} | set(cfg.x_ports) | set(cfg.r_ports))
+            port_pat = re.compile(r":(?:" + "|".join(str(p) for p in _dyn_ports if p > 0) + r")\b")
             for sn, tx in texts:
                 for tok in chk_tokens:
                     if tok in tx:
@@ -16365,24 +16452,29 @@ def run_remote_checks(cfg: Cfg) -> List[Check]:
                 if fav_m[0] == 200 and fav_m[2]:
                     mmh_m = mmh3_32_signed(base64.encodebytes(fav_m[2]), 0)
                     sha_m = hashlib.sha256(fav_m[2]).hexdigest()[:16]
-                    fav_dup = False
-                    if cfg.steals:
-                        fav_s = http_sni(node_ip, cfg.steals[0], "GET", "/favicon.svg", to=cfg.to)
+                    fav_hashes: Dict[str, str] = {cfg.p_dom: hashlib.sha256(fav_m[2]).hexdigest()[:16]}
+                    _fav_tgts = ([(node_ip, node_dom)] if (is_dual_iso and node_dom) else []) + [(node_ip, s) for s in cfg.steals]
+                    for _fip, _fd in _fav_tgts:
+                        fav_s = http_sni(_fip, _fd, "GET", "/favicon.svg", to=cfg.to)
                         if fav_s[0] != 200:
-                            fav_s = http_sni(node_ip, cfg.steals[0], "GET", "/favicon.ico", to=cfg.to)
-                        if fav_s[0] == 200 and fav_s[2] == fav_m[2]:
-                            fav_dup = True
+                            fav_s = http_sni(_fip, _fd, "GET", "/favicon.ico", to=cfg.to)
+                        if fav_s[0] == 200 and fav_s[2]:
+                            fav_hashes[_fd] = hashlib.sha256(fav_s[2]).hexdigest()[:16]
+                    _rev_fh: Dict[str, List[str]] = {}
+                    for _fd, _fh in fav_hashes.items():
+                        _rev_fh.setdefault(_fh, []).append(_fd)
+                    _dups = [ds for ds in _rev_fh.values() if len(ds) > 1]
                     items.append(
                         Check(
                             "R4-08",
                             "R4. Web Decoy, Боты 12.2026 & OWASP",
                             "Favicon Hash Корреляция (Shodan MMH3 & Censys SHA256)",
                             "LOW",
-                            "WARN" if fav_dup else "PASS",
-                            f"Main и Steal отдают идентичный фавикон (MMH3={mmh_m}, SHA256={sha_m}...) — риск групповой корреляции."
-                            if fav_dup
-                            else f"MMH3={mmh_m}, SHA256={sha_m}...",
-                            "Задайте уникальный favicon для Steal-домена" if fav_dup else "",
+                            "WARN" if _dups else "PASS",
+                            f"Совпадение фавиконов: {_dups} (Main MMH3={mmh_m})"
+                            if _dups
+                            else f"Все {len(fav_hashes)} фавиконов уникальны (Main MMH3={mmh_m}, SHA256={sha_m}...).",
+                            "Задайте уникальный favicon для совпадающих доменов" if _dups else "",
                             pub_title="Корреляция Favicon (Shodan MMH3 & Censys SHA256)",
                         )
                     )
@@ -16457,31 +16549,41 @@ def run_remote_checks(cfg: Cfg) -> List[Check]:
     )
 
     scan_cooled = False
-    if node_dom and cfg.xhttp_p:
+    _x_all_paths = list(dict.fromkeys(["/" + p.strip("/") + "/" for p in (cfg.xhttp_paths or ([cfg.xhttp_p] if cfg.xhttp_p else [])) if p and p.strip("/")]))
+    if node_dom and _x_all_paths:
         time.sleep(5.5 if cfg.rl else 4.2)
         scan_cooled = True
-        xp = "/" + cfg.xhttp_p.strip("/") + "/"
-        try:
-            sg, _, bg, _, _ = http_sni(node_ip, node_dom, "GET", xp, to=cfg.to)
-            sp, _, bp, _, _ = http_sni(node_ip, node_dom, "POST", xp, body=secrets.token_bytes(64), to=cfg.to)
-            sr, _, br, _, _ = http_sni(node_ip, node_dom, "POST", f"/probe-{secrets.token_hex(4)}/", body=secrets.token_bytes(64), to=cfg.to)
-            leak_502 = sp in (500, 502, 504) and sp != sr
-            items.append(
-                Check(
-                    "R5-01",
-                    "R5. xHTTP (ML-KEM-768), Sub-Oracle & AdGuard DoH",
-                    "Differential Oracle xHTTP (GET/POST vs 404)",
-                    "MEDIUM",
-                    "WARN" if (sg != 404 or leak_502) else "PASS",
-                    f"GET {xp}->{sg}({len(bg)}B), POST {xp}->{sp}({len(bp)}B) vs POST /rnd->{sr}({len(br)}B)",
-                    "Настройте обработку сброса невалидного POST от Xray (proxy_intercept_errors / 404) без 502"
-                    if leak_502
-                    else "",
-                    f"xHTTP POST={sp} vs 404-эталон={sr}",
-                    "Differential Oracle xHTTP (GET/POST)",
-                )
+        xp = _x_all_paths[0]
+        r501_bad: List[str] = []
+        r501_evs: List[str] = []
+        for xp_i in _x_all_paths:
+            try:
+                sg, _, bg, _, _ = http_sni(node_ip, node_dom, "GET", xp_i, to=cfg.to)
+                sp, _, bp, _, _ = http_sni(node_ip, node_dom, "POST", xp_i, body=secrets.token_bytes(64), to=cfg.to)
+                sr, _, br, _, _ = http_sni(node_ip, node_dom, "POST", f"/probe-{secrets.token_hex(4)}/", body=secrets.token_bytes(64), to=cfg.to)
+                if sg != 404 or (sp in (500, 502, 504) and sp != sr):
+                    r501_bad.append(f"{xp_i}:GET={sg}/POST={sp}/rnd={sr}")
+                r501_evs.append(f"GET {xp_i}->{sg}({len(bg)}B), POST->{sp}({len(bp)}B) vs rnd->{sr}({len(br)}B)")
+            except Exception as e:
+                r501_bad.append(f"{xp_i}:ERR({e})")
+                r501_evs.append(f"{xp_i}:ERR({e})")
+        items.append(
+            Check(
+                "R5-01",
+                "R5. xHTTP (ML-KEM-768), Sub-Oracle & AdGuard DoH",
+                "Differential Oracle xHTTP (GET/POST vs 404)",
+                "MEDIUM",
+                "WARN" if r501_bad else "PASS",
+                "; ".join(r501_evs),
+                "Настройте обработку сброса невалидного POST от Xray (proxy_intercept_errors / 404) без 502"
+                if r501_bad
+                else "",
+                f"xHTTP ({len(_x_all_paths)}): {'WARN ' + r501_bad[0] if r501_bad else 'OK'}",
+                "Differential Oracle xHTTP (GET/POST)",
             )
+        )
 
+        try:
             shd, _, _, _, _ = http_sni(node_ip, node_dom, "HEAD", xp, to=cfg.to)
             sop, _, _, _, _ = http_sni(node_ip, node_dom, "OPTIONS", xp, to=cfg.to)
             sgr, _, bgr, _, _ = http_sni(
@@ -16517,31 +16619,37 @@ def run_remote_checks(cfg: Cfg) -> List[Check]:
                     pub_title="Deep xHTTP Probe (HEAD/OPTIONS/gRPC)",
                 )
             )
+        except Exception as e:
+            items.append(
+                Check("R5-06", "R5. xHTTP (ML-KEM-768), Sub-Oracle & AdGuard DoH", "Deep xHTTP Probe (HEAD/OPTIONS/gRPC vs 404)", "LOW", "WARN", f"Ошибка: {e}", pub_title="Deep xHTTP Probe (HEAD/OPTIONS/gRPC)")
+            )
 
-            if shutil.which("curl"):
-                h1_code, _, _, _, h1_ver = http_sni(
-                    node_ip,
-                    node_dom,
-                    "POST",
-                    xp,
-                    body=secrets.token_bytes(32),
-                    to=cfg.to,
-                    force_http11=True,
+        if shutil.which("curl"):
+            h1_bad: List[str] = []
+            h1_evs: List[str] = []
+            for xp_i in _x_all_paths:
+                try:
+                    h1_code, _, _, _, h1_ver = http_sni(node_ip, node_dom, "POST", xp_i, body=secrets.token_bytes(32), to=cfg.to, force_http11=True)
+                    h1_evs.append(f"{xp_i}:{h1_ver}->{h1_code}")
+                    if h1_code not in (404, 421, 426):
+                        h1_bad.append(f"{xp_i}->{h1_code}")
+                except Exception as e:
+                    h1_bad.append(f"{xp_i}:ERR({e})")
+                    h1_evs.append(f"{xp_i}:ERR({e})")
+            items.append(
+                Check(
+                    "R5-07",
+                    "R5. xHTTP (ML-KEM-768), Sub-Oracle & AdGuard DoH",
+                    "Запрет деградации xHTTP в HTTP/1.1 (Strictly ALPN h2)",
+                    "HIGH",
+                    "WARN" if h1_bad else "PASS",
+                    "; ".join(h1_evs),
+                    "Заблокируйте HTTP/1.1 для xHTTP через map $server_protocol:$request_method" if h1_bad else "",
+                    pub_title="Запрет HTTP/1.1 fallback на xHTTP",
                 )
-                h1_ok = h1_code in (404, 421, 426)
-                items.append(
-                    Check(
-                        "R5-07",
-                        "R5. xHTTP (ML-KEM-768), Sub-Oracle & AdGuard DoH",
-                        "Запрет деградации xHTTP в HTTP/1.1 (Strictly ALPN h2)",
-                        "HIGH",
-                        "PASS" if h1_ok else "WARN",
-                        f"POST {xp} по {h1_ver} -> HTTP {h1_code}",
-                        "Заблокируйте HTTP/1.1 для xHTTP через map $server_protocol:$request_method" if not h1_ok else "",
-                        pub_title="Запрет HTTP/1.1 fallback на xHTTP",
-                    )
-                )
+            )
 
+        try:
             t_x_list: List[float] = []
             t_r_list: List[float] = []
             for _ in range(3):
@@ -16567,15 +16675,7 @@ def run_remote_checks(cfg: Cfg) -> List[Check]:
             )
         except Exception as e:
             items.append(
-                Check(
-                    "R5-01",
-                    "R5. xHTTP (ML-KEM-768), Sub-Oracle & AdGuard DoH",
-                    "Тест xHTTP",
-                    "MEDIUM",
-                    "WARN",
-                    f"Ошибка: {e}",
-                    pub_title="Differential Oracle xHTTP",
-                )
+                Check("R5-08", "R5. xHTTP (ML-KEM-768), Sub-Oracle & AdGuard DoH", "Временной оракул xHTTP POST (медиана RTT сброса)", "LOW", "WARN", f"Ошибка: {e}", pub_title="Временной оракул xHTTP POST")
             )
 
     if node_dom and cfg.sub_p:
@@ -16618,8 +16718,8 @@ def run_remote_checks(cfg: Cfg) -> List[Check]:
                     pub_title="Изоляция эндпоинта подписок (Error Intercept)",
                 )
             )
-        except Exception:
-            pass
+        except Exception as e:
+            items.append(Check("R5-05", "R5. xHTTP (ML-KEM-768), Sub-Oracle & AdGuard DoH", "Изоляция SUB_PATH (Empty-UA & Error Intercept)", "MEDIUM", "WARN", f"Ошибка проверки SUB_PATH: {e}", pub_title="Изоляция эндпоинта подписок (Error Intercept)"))
 
     if cfg.en_agh and cfg.agh_dom:
         wq = dns_wire("example.com")
@@ -16643,6 +16743,11 @@ def run_remote_checks(cfg: Cfg) -> List[Check]:
             open_doh_targets: List[str] = []
             if adg == 200 or adp == 200:
                 open_doh_targets.append(f"{cfg.agh_dom}(GET={adg},POST={adp})")
+            if doh_dom:
+                _bcid = f"invalid-audit-{secrets.token_hex(4)}"
+                _bdg, _, _, _, _ = http_sni(doh_ip, doh_dom, "GET", f"/dns-query/{_bcid}?dns={b64q}", {"Accept": "application/dns-message"}, to=cfg.to)
+                if _bdg == 200:
+                    open_doh_targets.append(f"{doh_dom}/fake-cid(GET={_bdg})")
             if is_dual_iso and doh_dom and doh_dom != cfg.agh_dom:
                 ndg, _, _, _, _ = http_sni(doh_ip, doh_dom, "GET", f"/dns-query?dns={b64q}", {"Accept": "application/dns-message"}, to=cfg.to)
                 ndp, _, _, _, _ = http_sni(doh_ip, doh_dom, "POST", "/dns-query", {"Content-Type": "application/dns-message"}, wq, to=cfg.to)
@@ -16747,7 +16852,18 @@ def run_remote_checks(cfg: Cfg) -> List[Check]:
         if cfg.db:
             try:
                 _cn_hy = sqlite3.connect(f"file:{cfg.db}?mode=ro", uri=True, timeout=3.0)
-                _rh_ob = _cn_hy.execute("SELECT stream_settings FROM inbounds WHERE protocol='hysteria' AND enable=1 LIMIT 1").fetchone()
+                _hy_cols = {r[1] for r in _cn_hy.execute("PRAGMA table_info(inbounds)")}
+                _hy_nc = " AND (node_id IS NULL OR node_id = 0)" if "node_id" in _hy_cols else ""
+                _hy_pr: List[str] = []
+                if "origin_node_guid" in _hy_cols:
+                    _pg_hy = _cn_hy.execute("SELECT value FROM settings WHERE key='panelGuid' LIMIT 1").fetchone()
+                    _pg_hv = str(_pg_hy[0]).strip() if _pg_hy and _pg_hy[0] else ""
+                    if _pg_hv:
+                        _hy_nc += " AND (origin_node_guid IS NULL OR origin_node_guid = '' OR origin_node_guid = ?)"
+                        _hy_pr.append(_pg_hv)
+                    else:
+                        _hy_nc += " AND (origin_node_guid IS NULL OR origin_node_guid = '')"
+                _rh_ob = _cn_hy.execute(f"SELECT stream_settings FROM inbounds WHERE protocol='hysteria' AND enable=1{_hy_nc} LIMIT 1", _hy_pr).fetchone()
                 _cn_hy.close()
                 if _rh_ob and _rh_ob[0]:
                     _st_hy = json.loads(_rh_ob[0])
@@ -16821,7 +16937,8 @@ def run_remote_checks(cfg: Cfg) -> List[Check]:
 def run_local_checks(cfg: Cfg) -> List[Check]:
     items: List[Check] = []
 
-    xb = next((p for p in ("/usr/local/x-ui/bin/xray", "/usr/local/x-ui/bin/xray-linux-amd64", "/usr/local/x-ui/bin/xray-linux-arm64", "/usr/local/x-ui/bin/xray-linux-arm64-v8a") if os.path.exists(p)), "/usr/local/x-ui/bin/xray")
+    xb_cands = [os.path.join(cfg.xui_bin, n) for n in ("xray", "xray-linux-amd64", "xray-linux-arm64", "xray-linux-arm64-v8a")] + ["/usr/local/x-ui/bin/xray", "/usr/local/x-ui/bin/xray-linux-amd64", "/usr/local/x-ui/bin/xray-linux-arm64", "/usr/local/x-ui/bin/xray-linux-arm64-v8a"]
+    xb = next((p for p in xb_cands if os.path.exists(p)), os.path.join(cfg.xui_bin, "xray"))
     xray_ver_str = "unknown"
     if os.path.exists(xb):
         rc_xv, out_xv, _ = cmd([xb, "version"], 4)
@@ -16882,7 +16999,7 @@ def run_local_checks(cfg: Cfg) -> List[Check]:
                     has_pq = str(xs.get("decryption", "")).startswith("mlkem768")
                     if not has_pq:
                         errs.append(f"{pfx}нет mlkem768")
-                    elif not any(c.get("flow") == "xtls-rprx-vision" for c in xs.get("clients", [])):
+                    elif any(c.get("flow") != "xtls-rprx-vision" for c in xs.get("clients", []) if isinstance(c, dict) and c.get("enable", True)):
                         errs.append(f"{pfx}нет flow xtls-rprx-vision")
                     if (
                         xh.get("mode") != "stream-one"
@@ -16910,11 +17027,14 @@ def run_local_checks(cfg: Cfg) -> List[Check]:
                     )
                 )
 
-            rh = cn.execute(f"SELECT stream_settings FROM inbounds WHERE protocol='hysteria'{nc_l} LIMIT 1", nc_l_params).fetchone()
+            rh = cn.execute(f"SELECT stream_settings FROM inbounds WHERE enable=1 AND protocol='hysteria'{nc_l} LIMIT 1", nc_l_params).fetchone()
             if rh:
                 mq = json.loads(rh[0]).get("hysteriaSettings", {}).get("masquerade", {})
                 murl = str(mq.get("url", ""))
-                if "127.0.0.1:80" in murl and not murl.endswith(":8088"):
+                if "127.0.0.1:8088" in murl:
+                    st_m8 = raw_tcp("127.0.0.1", 8088, b"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n", 1.5)[0]
+                    items.append(Check("L1-02", "L1. Стек Nginx 1.31.11+ & Xray v26.12.22", "Hysteria 2 Masquerade Origin (:8088)", "HIGH", "PASS" if st_m8 == "DATA" else "FAIL", f"Masquerade={murl} -> {'HTTP ответ OK' if st_m8 == 'DATA' else f'нет ответа ({st_m8})'}", "Проверьте server { listen 127.0.0.1:8088 } в /etc/nginx/conf.d/01-main.conf" if st_m8 != "DATA" else "", pub_title="Hysteria 2 Masquerade Origin"))
+                elif "127.0.0.1:80" in murl:
                     st_m = raw_tcp("127.0.0.1", 80, b"GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n", 1.5)[0]
                     is_444 = st_m in ("EOF_SILENT", "TCP_RST")
                     items.append(
@@ -16946,6 +17066,8 @@ def run_local_checks(cfg: Cfg) -> List[Check]:
                     xver = int(rs.get("xver", 0) or 0)
                     if dest == "127.0.0.1:9443" and xver != 1:
                         ap_bad.append(f"{r_tag}:xver={xver}!=1")
+                    elif dest and dest != "127.0.0.1:9443" and xver != 0:
+                        ap_bad.append(f"{r_tag}:classic_xver={xver}!=0")
                     if str(r_listen or "").strip() not in ("127.0.0.1", "::1"):
                         ap_bad.append(f"{r_tag}:listen={r_listen or '0.0.0.0'}!=127.0.0.1")
                     rs_set = rs.get("settings", {})
@@ -17049,19 +17171,22 @@ def run_local_checks(cfg: Cfg) -> List[Check]:
                 ng_err.append(f"нет {req}")
         if "$xhttp_allow" not in m1 and "if ($request_method != POST)" not in m1:
             ng_err.append("нет фильтра POST-only/HTTP2 для xHTTP")
+        elif "$xhttp_allow" in m1 and "$xhttp_allow" not in read_text_safe("/etc/nginx/nginx.conf"):
+            ng_err.append("map $xhttp_allow отсутствует в nginx.conf")
+    _xcfg_p = os.path.join(cfg.xui_bin, "config.json")
     rc_xt, _, e_xt = (
-        cmd([xb, "-test", "-config", "/usr/local/x-ui/bin/config.json"], 6, env={**os.environ, "XRAY_LOCATION_ASSET": "/usr/local/x-ui/bin"})
+        cmd([xb, "-test", "-config", _xcfg_p], 6, env={**os.environ, "XRAY_LOCATION_ASSET": cfg.xui_bin})
         if os.path.exists(xb)
         else (-1, "", "нет xray")
     )
-    geo_ok = os.path.exists("/usr/local/x-ui/bin/geoip.dat") and os.path.exists("/usr/local/x-ui/bin/geosite.dat")
+    geo_ok = os.path.exists(os.path.join(cfg.xui_bin, "geoip.dat")) and os.path.exists(os.path.join(cfg.xui_bin, "geosite.dat"))
     items.append(
         Check(
             "L1-03",
             "L1. Стек Nginx 1.31.11+ & Xray v26.12.22",
             "Nginx H2 Proxy, xray -test и геобазы",
             "HIGH",
-            "FAIL" if (ng_err or rc_xt != 0) else "PASS",
+            "FAIL" if (ng_err or rc_xt != 0) else ("WARN" if not geo_ok else "PASS"),
             f"nginx_err={ng_err}, xray_rc={rc_xt} ({e_xt.strip()}), geo_ok={geo_ok}",
             pub_title="Nginx H2 Proxy, xray -test и геобазы",
         )
@@ -17095,9 +17220,9 @@ def run_local_checks(cfg: Cfg) -> List[Check]:
         )
     )
 
-    if os.path.exists("/usr/local/x-ui/bin/config.json"):
+    if os.path.exists(_xcfg_p):
         try:
-            xcfg = json.loads(read_text_safe("/usr/local/x-ui/bin/config.json"))
+            xcfg = json.loads(read_text_safe(_xcfg_p))
             obs: Set[str] = {str(o.get("tag")) for o in xcfg.get("outbounds", []) if isinstance(o, dict) and o.get("tag")}
             if isinstance(xcfg.get("api"), dict) and xcfg["api"].get("tag"):
                 obs.add(str(xcfg["api"]["tag"]))
@@ -17163,7 +17288,7 @@ def run_local_checks(cfg: Cfg) -> List[Check]:
 
     if cfg.db and cfg.awg3_p > 0:
         try:
-            _cn_awg = sqlite3.connect(f"file:{cfg.db}?mode=ro", uri=True)
+            _cn_awg = sqlite3.connect(f"file:{cfg.db}?mode=ro", uri=True, timeout=3.0)
             _ib_c_awg = {r[1] for r in _cn_awg.execute("PRAGMA table_info(inbounds)")}
             _nc_awg = " AND (node_id IS NULL OR node_id = 0)" if "node_id" in _ib_c_awg else ""
             _nc_awg_p: List[str] = []
@@ -17175,7 +17300,7 @@ def run_local_checks(cfg: Cfg) -> List[Check]:
                     _nc_awg_p.append(_pg_awgv)
                 else:
                     _nc_awg += " AND (origin_node_guid IS NULL OR origin_node_guid = '')"
-            row = _cn_awg.execute(f"SELECT settings FROM inbounds WHERE protocol='amneziawg'{_nc_awg} LIMIT 1", _nc_awg_p).fetchone()
+            row = _cn_awg.execute(f"SELECT settings FROM inbounds WHERE enable=1 AND protocol='amneziawg'{_nc_awg} LIMIT 1", _nc_awg_p).fetchone()
             _cn_awg.close()
             if row:
                 sv = json.loads(row[0]).get("server", {})
@@ -17204,7 +17329,11 @@ def run_local_checks(cfg: Cfg) -> List[Check]:
     stubs = [ln.strip() for ln in ss_u.splitlines() if re.search(r"127\.0\.0\.5[34]\b", ln)]
     r_ns = re.findall(r"^\s*nameserver\s+(\S+)", read_text_safe("/etc/resolv.conf"), re.M)
     if cfg.en_agh:
-        dns_bad = bool(stubs or r_ns != ["127.0.0.1"])
+        _agh_live_ok = True
+        if shutil.which("dig"):
+            _rc_ld, _out_ld, _ = cmd(["dig", "+short", "+time=2", "+tries=1", "google.com", "@127.0.0.1"], 4)
+            _agh_live_ok = (_rc_ld == 0 and bool(re.search(r"^\d+\.\d+\.\d+\.\d+$", _out_ld, re.M)))
+        dns_bad = bool(stubs or r_ns != ["127.0.0.1"] or not _agh_live_ok)
         items.append(
             Check(
                 "L3-01",
@@ -17212,9 +17341,9 @@ def run_local_checks(cfg: Cfg) -> List[Check]:
                 "DNS-утечки ОС и systemd-resolved",
                 "HIGH",
                 "WARN" if dns_bad else "PASS",
-                f"systemd-resolved слушает {len(stubs)} stub-сокетов, resolv.conf={r_ns}"
+                f"systemd-resolved={len(stubs)} stub, resolv.conf={r_ns}, dig@127.0.0.1={_agh_live_ok}"
                 if dns_bad
-                else "systemd-resolved выключен, resolv.conf=127.0.0.1.",
+                else "systemd-resolved выключен, resolv.conf=127.0.0.1, dig@127.0.0.1 OK.",
                 pub_title="DNS-утечки ОС и systemd-resolved",
             )
         )
@@ -17224,14 +17353,15 @@ def run_local_checks(cfg: Cfg) -> List[Check]:
         sm = {ln.split(None, 1)[0].lower(): ln.split(None, 1)[1].strip() for ln in out_sh.splitlines() if len(ln.split(None, 1)) == 2}
         root_ok = sm.get("permitrootlogin") in ("prohibit-password", "without-password", "no")
         pwd_ok = sm.get("passwordauthentication") == "no"
+        kbd_ok = sm.get("kbdinteractiveauthentication", "no") != "yes"
         items.append(
             Check(
                 "L3-02",
                 "L3. Ядро, DNS Leaks, SSH & Firewall",
                 "Харденинг SSH (sshd -T)",
                 "HIGH" if not root_ok else "CRITICAL",
-                "PASS" if (pwd_ok and root_ok) else ("FAIL" if not pwd_ok else "WARN"),
-                f"port={sm.get('port')}, PasswordAuth={sm.get('passwordauthentication')}, PermitRootLogin={sm.get('permitrootlogin')}",
+                "PASS" if (pwd_ok and kbd_ok and root_ok) else ("FAIL" if (not pwd_ok or not kbd_ok) else "WARN"),
+                f"port={sm.get('port')}, PasswordAuth={sm.get('passwordauthentication')}, KbdInteractive={sm.get('kbdinteractiveauthentication')}, PermitRootLogin={sm.get('permitrootlogin')}",
                 pub_title="Харденинг SSH (Pubkey-Only)",
             )
         )
@@ -17406,11 +17536,18 @@ def run_local_checks(cfg: Cfg) -> List[Check]:
     ]
     if disk_sys_logs:
         zl_err.append(f"непустые системные логи на диске: {disk_sys_logs}")
-    if os.path.exists("/etc/nginx/nginx.conf") and "access_log off;" not in read_text_safe("/etc/nginx/nginx.conf"):
+    _ngx_txts = [read_text_safe("/etc/nginx/nginx.conf")] + [read_text_safe(p) for p in glob.glob("/etc/nginx/conf.d/*.conf")]
+    if os.path.exists("/etc/nginx/nginx.conf") and "access_log off;" not in _ngx_txts[0]:
         zl_err.append("nginx access_log")
-    if os.path.exists("/usr/local/x-ui/bin/config.json"):
+    for _nt in _ngx_txts:
+        for _nln in _nt.splitlines():
+            _ns = _nln.strip()
+            if _ns.startswith("access_log ") and not _ns.startswith("access_log off") and not _ns.startswith("access_log /dev/null"):
+                zl_err.append(f"nginx active {_ns[:40]}")
+                break
+    if os.path.exists(_xcfg_p):
         try:
-            xlog = json.loads(read_text_safe("/usr/local/x-ui/bin/config.json")).get("log", {})
+            xlog = json.loads(read_text_safe(_xcfg_p)).get("log", {})
             if str(xlog.get("access", "")).strip() not in ("none", "/dev/null"):
                 zl_err.append(f"Xray log.access={xlog.get('access')!r}")
             if str(xlog.get("loglevel", "")).strip() not in ("warning", "error", "none"):
@@ -17463,10 +17600,14 @@ def run_local_checks(cfg: Cfg) -> List[Check]:
         "/etc/myprivatecloud/sso_agh.json",
         "/etc/myprivatecloud/config.env",
         "/etc/myprivatecloud/config.json",
+        "/etc/myprivatecloud/revoked_tokens.json",
         "/opt/AdGuardHome/AdGuardHome.yaml",
         "/etc/amnezia/amneziawg/awg0.conf",
         "/etc/amnezia/amneziawg/clients.json",
-        *([cfg.db] if cfg.db else ["/etc/x-ui/x-ui.db"]),
+        *([cfg.db, f"{cfg.db}-wal", f"{cfg.db}-shm"] if cfg.db else ["/etc/x-ui/x-ui.db"]),
+        *glob.glob("/etc/letsencrypt/archive/*/privkey*.pem"),
+        *glob.glob("/etc/ssl/acme/*/privkey*.pem"),
+        *glob.glob("/etc/ssl/emergency/*/privkey*.pem"),
         "/swapfile",
     )
     bad_p: List[str] = []
@@ -17586,8 +17727,9 @@ def run_local_checks(cfg: Cfg) -> List[Check]:
                     dfv = m_df.group(1).strip().strip('"').strip("'")
                     if dfv and dfv not in req_rw:
                         req_rw.append(dfv)
+        rwp_tokens = {tok.lstrip("-") for tok in rwp.split()}
         for rp in req_rw:
-            if rp not in rwp:
+            if rp not in rwp_tokens:
                 xui_sb_issues.append(f"no_rw:{rp}")
         items.append(
             Check(
@@ -17613,8 +17755,9 @@ def run_local_checks(cfg: Cfg) -> List[Check]:
                     if us == "DATA": d1_bad.append(f"{u_lbl}:{up}/udp")
             if node_dom and tls_probe_raw(adm_t_ip, raw_hello(node_dom, t13=True), 2.0)[0] == "SERVER_HELLO":
                 d1_bad.append(f"SNI:{node_dom}->IP1")
-            if cfg.steals and tls_probe_raw(adm_t_ip, raw_hello(cfg.steals[0], t13=True), 2.0)[0] == "SERVER_HELLO":
-                d1_bad.append(f"SNI:{cfg.steals[0]}->IP1")
+            for _sd1 in cfg.steals:
+                if tls_probe_raw(adm_t_ip, raw_hello(_sd1, t13=True), 2.0)[0] == "SERVER_HELLO":
+                    d1_bad.append(f"SNI:{_sd1}->IP1")
             rc_sh_d1, out_sh_d1, _ = cmd(["sshd", "-T"], 4)
             m_sp_d1 = re.search(r"^port\s+(\d+)\b", out_sh_d1, re.M | re.I) if rc_sh_d1 == 0 else None
             if m_sp_d1:
@@ -17622,12 +17765,13 @@ def run_local_checks(cfg: Cfg) -> List[Check]:
                 rc_ufw_d1, out_ufw_d1, _ = cmd(["ufw", "status"], 4)
                 if rc_ufw_d1 == 0 and "Status: active" in out_ufw_d1:
                     for uln in out_ufw_d1.splitlines():
-                        if re.match(rf"^\s*{re.escape(ssh_p_d1)}/tcp(?:\s+\(v6\))?\s+ALLOW\b", uln, re.I) or re.match(rf"^\s*{re.escape(vpn_t_ip)}\s+{re.escape(ssh_p_d1)}/tcp\s+ALLOW\b", uln, re.I):
+                        if re.match(rf"^\s*{re.escape(ssh_p_d1)}/tcp(?:\s+\(v6\))?\s+(?:ALLOW|LIMIT)\b", uln, re.I) or re.match(rf"^\s*{re.escape(vpn_t_ip)}\s+{re.escape(ssh_p_d1)}/tcp\s+(?:ALLOW|LIMIT)\b", uln, re.I):
                             d1_bad.append(f"UFW_SSH_exposed_IP2:{ssh_p_d1}/tcp")
                             break
             items.append(Check("D1-01", "D1. Изоляция Dual-IP (Admin IP1 vs VPN IP2)", "Изоляция IP1 от VPN и IP2 от SSH", "HIGH",
                 "FAIL" if d1_bad else "PASS", f"Утечки изоляции: {d1_bad}" if d1_bad else "На IP1 закрыты VPN UDP/SNI нод, на IP2 закрыт SSH в UFW.", pub_title="Изоляция Management IP1 и SSH на IP2"))
             d2_bad: List[str] = []
+            d2_err: List[str] = []
             for p_chk in [cfg.p_dom] + ([cfg.agh_dom] if cfg.agh_dom else []):
                 if p_chk and tls_probe_raw(vpn_t_ip, raw_hello(p_chk, t13=True), 2.0)[0] == "SERVER_HELLO":
                     d2_bad.append(f"SNI:{p_chk}->IP2")
@@ -17635,10 +17779,19 @@ def run_local_checks(cfg: Cfg) -> List[Check]:
                 try:
                     sc_nd, _, bd_nd, _, _ = http_sni(vpn_t_ip, node_dom, "GET", "/", to=2.5)
                     if b"/api/v1/myprivatecloud/" in bd_nd or b"authModal" in bd_nd: d2_bad.append("SSO_in_node_decoy")
-                    if cfg.panel_p and http_sni(vpn_t_ip, node_dom, "GET", cfg.panel_p, to=2.5)[0] in (200, 301, 302): d2_bad.append("PANEL_on_IP2")
-                except Exception: pass
+                    if cfg.panel_p:
+                        for _pp in dict.fromkeys([cfg.panel_p, cfg.panel_p.rstrip("/") or "/"]):
+                            if http_sni(vpn_t_ip, node_dom, "GET", _pp, to=2.5)[0] in (200, 301, 302, 307, 308):
+                                d2_bad.append(f"PANEL_on_IP2({_pp})")
+                    _sso_c = http_sni(vpn_t_ip, node_dom, "GET", "/api/v1/myprivatecloud/auth", to=2.5)[0]
+                    if _sso_c not in (404, 421):
+                        d2_bad.append(f"SSO_API_on_IP2({_sso_c})")
+                except Exception as ex:
+                    d2_err.append(f"{node_dom}:{type(ex).__name__}")
             items.append(Check("D1-02", "D1. Изоляция Dual-IP (Admin IP1 vs VPN IP2)", "Изоляция IP2 от админки, SSO и SNI панели", "CRITICAL",
-                "FAIL" if d2_bad else "PASS", f"Пробой на IP2: {d2_bad}" if d2_bad else "На IP2 отсутствуют SSO, PANEL_PATH и отклоняются SNI админки.", pub_title="Изоляция VPN IP2 от панели управления"))
+                "FAIL" if d2_bad else ("WARN" if d2_err else "PASS"),
+                f"Пробой на IP2: {d2_bad}" if d2_bad else (f"Ошибки проверки IP2: {d2_err}" if d2_err else "На IP2 отсутствуют SSO, PANEL_PATH и отклоняются SNI админки."),
+                pub_title="Изоляция VPN IP2 от панели управления"))
             d3_warn: List[str] = []
             if node_dom and cfg.p_dom:
                 try:
@@ -17662,9 +17815,9 @@ def run_local_checks(cfg: Cfg) -> List[Check]:
             items.append(Check("D1-03", "D1. Изоляция Dual-IP (Admin IP1 vs VPN IP2)", "Несвязываемость Favicon, доменов (CT) и отсутствие общего IPv6", "MEDIUM",
                 "WARN" if d3_warn else "PASS", f"Риски корреляции: {d3_warn}" if d3_warn else "Фавиконы на IP1/IP2 уникальны, общий IPv6 отключён, корни доменов независимы.", pub_title="Несвязываемость IP1 и IP2 (Favicon / CT / IPv6)"))
         d4_err: List[str] = []
-        if os.path.exists("/usr/local/x-ui/bin/config.json"):
+        if os.path.exists(_xcfg_p):
             try:
-                xc = json.loads(read_text_safe("/usr/local/x-ui/bin/config.json"))
+                xc = json.loads(read_text_safe(_xcfg_p))
                 d_ob = next((o for o in xc.get("outbounds", []) if isinstance(o, dict) and o.get("tag") == "direct"), {})
                 if d_ob.get("sendThrough") != vpn_t_ip: d4_err.append(f"sendThrough={d_ob.get('sendThrough')}!={vpn_t_ip}")
                 if cfg.en_agh:
@@ -17707,7 +17860,9 @@ def run_local_checks(cfg: Cfg) -> List[Check]:
             except Exception: d4_err.append("xray_json_err")
         if cfg.en_nawg or cfg.awg3_p > 0:
             _, nat_out, _ = cmd(["iptables", "-t", "nat", "-S", "HARDENED_NAT"], 3)
-            if f"--to-source {vpn_t_ip}" not in nat_out: d4_err.append(f"SNAT_missing_{vpn_t_ip}")
+            for _sub_on, _sub_cidr in ((cfg.en_nawg, "10.9.0.0/24"), (cfg.awg3_p > 0, "10.8.1.0/24")):
+                if _sub_on and not any((_sub_cidr in ln and f"--to-source {vpn_t_ip}" in ln) for ln in nat_out.splitlines()):
+                    d4_err.append(f"SNAT_missing_{_sub_cidr}->{vpn_t_ip}")
         if shutil.which("curl"):
             exp_pub = cfg.vpn_pub_ip or vpn_t_ip
             eg_ok = False
