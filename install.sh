@@ -1,14 +1,36 @@
 #!/usr/bin/env bash
 #
 # ==============================================================================
-# Production AutoSetup Monoscript: Hardened Master Engine v4.4.0 MyPrivateCloud Ultra
-# Architecture: Universal Single-IP / Dual-IP Isolation + Native Kernel AmneziaWG
-# Zero-Leak Frontend: My Private Cloud SSO Hub + Modular WebCrypto Plane
+# Production AutoSetup Monoscript: Hardened Master Engine v4.5.0 MyPrivateCloud Ultra
+# Architecture: Universal Single-IP / Dual-IP Isolation + Add-On Slave Mode + AWG
+# Zero-Leak Frontend: My Private Cloud SSO Hub + Varied Decoy Shield Pool
 # ==============================================================================
 
 set -Eeuo pipefail
 IFS=$'\n\t'
 umask 077
+# PATCH_ADDON_DECOY_V45_0_APPLIED
+# PATCH_V45_1_TARGETED_APPLIED
+
+ADDON_REQ_REALITY=0
+ADDON_REQ_XHTTP=0
+for _cli_arg in "$@"; do
+    case "$_cli_arg" in
+        --add-reality) ADDON_REQ_REALITY=1 ;;
+        --add-xhttp)   ADDON_REQ_XHTTP=1 ;;
+        --help|-h)
+            echo "Использование: bash $0 [--add-reality] [--add-xhttp]"
+            echo "  Без флагов     Интерактивный мастер (Clean / Safe Migration / Add-On Mode)"
+            echo "  --add-reality  Добавить Steal/Classic REALITY (+ SSL/Nginx) без перенастройки системы"
+            echo "  --add-xhttp    Добавить VLESS xHTTP (ML-KEM-768 + Nginx H2) без перенастройки системы"
+            exit 0
+            ;;
+        *)
+            echo -e "\033[0;31m[X] Неизвестный параметр: $_cli_arg (допустимы: --add-reality, --add-xhttp, --help)\033[0m" >&2
+            exit 1
+            ;;
+    esac
+done
 
 export LC_ALL=C.UTF-8
 export LANG=C.UTF-8
@@ -132,8 +154,8 @@ trap 'cleanup $LINENO 143' TERM
 
 clear 2>/dev/null || true
 echo -e "${CYAN}=====================================================================${NC}"
-echo -e "${GREEN}  Hardened Master Engine v4.4.0 (Universal Single/Dual-IP + Native AWG)   ${NC}"
-echo -e "${CYAN}   Clean Setup / Safe Migration + Nginx L4                              ${NC}"
+echo -e "${GREEN}  Hardened Master Engine v4.5.0 (Universal Single/Dual-IP + Add-On Mode)   ${NC}"
+echo -e "${CYAN}   Clean Setup / Safe Migration / Add-On Mode + Nginx L4            ${NC}"
 echo -e "${WHITE}  3X-UI v3.13.0 + Xray Core v26.12.22 + Nginx 1.31.11+ + ML-KEM-768    ${NC}"
 echo -e "${WHITE}  UDP Defaults: Hy2 (:40443), AWG Native (:41443), AWG v3 (:42443)       ${NC}"
 echo -e "${WHITE}  Stealth SSO Hub: MyPrivateCloud In-Memory Portal (3X-UI / AWG / AGH)   ${NC}"
@@ -793,65 +815,50 @@ is_udp_port_free() {
 }
 
 prompt_tcp_port() {
-    local prompt_text="$1"
-    local default_val="$2"
-    local var_name="$3"
-    local mode="${4:-}"
-    local input_val=""
-    local p_val=""
+    local _pr_txt="$1" _pr_def="$2" _pr_var="$3" _pr_mode="${4:-}" _pr_in="" _pr_p=""
     while true; do
-        echo -en "${prompt_text} [${GREEN}${default_val}${NC}]: "
-        read -r input_val
-        p_val=$(echo "${input_val:-$default_val}" | tr -d '[:space:]')
-        if validate_port "$p_val" && is_tcp_port_free "$p_val" "$mode"; then
-            declare -g "$var_name=$p_val"
-            USED_TCP_PORTS_REG+=("$p_val")
+        echo -en "${_pr_txt} [${GREEN}${_pr_def}${NC}]: "
+        read -r _pr_in
+        _pr_p=$(echo "${_pr_in:-$_pr_def}" | tr -d '[:space:]')
+        if validate_port "$_pr_p" && is_tcp_port_free "$_pr_p" "$_pr_mode"; then
+            printf -v "$_pr_var" '%s' "$_pr_p"
+            USED_TCP_PORTS_REG+=("$_pr_p")
             return 0
         fi
-        warn "Порт '$p_val/tcp' некорректен (разрешены 1024-65535), зарезервирован системой или уже занят."
+        warn "Порт '$_pr_p/tcp' некорректен (разрешены 1024-65535), зарезервирован системой или уже занят."
     done
 }
 
 prompt_udp_port() {
-    local prompt_text="$1"
-    local default_val="$2"
-    local var_name="$3"
-    local owner="${4:-}"
-    local input_val=""
-    local p_val=""
+    local _pr_txt="$1" _pr_def="$2" _pr_var="$3" _pr_own="${4:-}" _pr_in="" _pr_p=""
     while true; do
-        echo -en "${prompt_text} [${GREEN}${default_val}${NC}]: "
-        read -r input_val
-        p_val=$(echo "${input_val:-$default_val}" | tr -d '[:space:]')
-        if validate_port "$p_val" && is_udp_port_free "$p_val" "$owner"; then
-            declare -g "$var_name=$p_val"
-            USED_UDP_PORTS_REG+=("$p_val")
+        echo -en "${_pr_txt} [${GREEN}${_pr_def}${NC}]: "
+        read -r _pr_in
+        _pr_p=$(echo "${_pr_in:-$_pr_def}" | tr -d '[:space:]')
+        if validate_port "$_pr_p" && is_udp_port_free "$_pr_p" "$_pr_own"; then
+            printf -v "$_pr_var" '%s' "$_pr_p"
+            USED_UDP_PORTS_REG+=("$_pr_p")
             return 0
         fi
-        warn "Порт '$p_val/udp' некорректен (разрешены 1024-65535), зарезервирован или занят другим туннелем."
+        warn "Порт '$_pr_p/udp' некорректен (разрешены 1024-65535), зарезервирован или занят другим туннелем."
     done
 }
 
 prompt_choice() {
-    local prompt_text="$1"
-    local default_val="$2"
-    local var_name="$3"
+    local _pr_txt="$1" _pr_def="$2" _pr_var="$3"
     shift 3
-    local valid_opts=("$@")
-    local input_val=""
-    local ans=""
-    local opt
+    local _pr_opts=("$@") _pr_in="" _pr_ans="" _pr_opt
     while true; do
-        echo -en "${prompt_text} [${GREEN}${default_val}${NC}]: "
-        read -r input_val
-        ans=$(echo "${input_val:-$default_val}" | tr -d '[:space:]')
-        for opt in "${valid_opts[@]}"; do
-            if [ "$ans" = "$opt" ]; then
-                declare -g "$var_name=$ans"
+        echo -en "${_pr_txt} [${GREEN}${_pr_def}${NC}]: "
+        read -r _pr_in
+        _pr_ans=$(echo "${_pr_in:-$_pr_def}" | tr -d '[:space:]')
+        for _pr_opt in "${_pr_opts[@]}"; do
+            if [ "$_pr_ans" = "$_pr_opt" ]; then
+                printf -v "$_pr_var" '%s' "$_pr_ans"
                 return 0
             fi
         done
-        warn "Некорректный выбор: '$ans'. Допустимые варианты: ${valid_opts[*]}."
+        warn "Некорректный выбор: '$_pr_ans'. Допустимые варианты: ${_pr_opts[*]}."
     done
 }
 
@@ -872,21 +879,17 @@ validate_path_segment() {
 }
 
 prompt_path() {
-    local prompt_text="$1"
-    local default_val="$2"
-    local var_name="$3"
-    local input_val=""
-    local p_val=""
+    local _pr_txt="$1" _pr_def="$2" _pr_var="$3" _pr_in="" _pr_p=""
     while true; do
-        echo -en "${prompt_text} [${GREEN}${default_val}${NC}]: "
-        read -r input_val
-        p_val="${input_val:-$default_val}"
-        p_val=$(echo "$p_val" | tr -d '[:space:]')
-        if validate_path_segment "$p_val"; then
-            declare -g "$var_name=$p_val"
+        echo -en "${_pr_txt} [${GREEN}${_pr_def}${NC}]: "
+        read -r _pr_in
+        _pr_p="${_pr_in:-$_pr_def}"
+        _pr_p=$(echo "$_pr_p" | tr -d '[:space:]')
+        if validate_path_segment "$_pr_p"; then
+            printf -v "$_pr_var" '%s' "$_pr_p"
             break
         fi
-        warn "Недопустимый или зарезервированный путь: '$p_val'. Допустимы латиница, цифры, дефис, подчёркивание и слэш."
+        warn "Недопустимый или зарезервированный путь: '$_pr_p'. Допустимы латиница, цифры, дефис, подчёркивание и слэш."
     done
 }
 
@@ -1023,13 +1026,10 @@ export DEFAULT_IF
 ok "Сетевой WAN-интерфейс ядра (Universal Engine): ${GREEN}${DEFAULT_IF}${NC}"
 
 prompt_default() {
-    local prompt_text="$1"
-    local default_val="$2"
-    local var_name="$3"
-    local input_val=""
-    echo -en "${prompt_text} [${GREEN}${default_val}${NC}]: "
-    read -r input_val
-    declare -g "$var_name=${input_val:-$default_val}"
+    local _pr_txt="$1" _pr_def="$2" _pr_var="$3" _pr_in=""
+    echo -en "${_pr_txt} [${GREEN}${_pr_def}${NC}]: "
+    read -r _pr_in
+    printf -v "$_pr_var" '%s' "${_pr_in:-$_pr_def}"
 }
 
 prompt_yes_no() {
@@ -1155,7 +1155,7 @@ if [ "${#DETECTED_IPS_ROWS[@]}" -ge 2 ]; then
     if [ "$NET_TOPOLOGY" = "single" ]; then
         prompt_choice "Выберите IP для Single-IP" "$_da" ADM_IDX "${_vopts[@]}"
         IFS='|' read -r ADMIN_IF ADMIN_LOCAL_IP ADMIN_PUBLIC_IP ADMIN_SUBNET ADMIN_GW <<< "${DETECTED_IPS_ROWS[$((ADM_IDX - 1))]}"
-        VPN_IF="$ADMIN_IF"; VPN_LOCAL_IP="$ADMIN_LOCAL_IP"; VPN_PUBLIC_IP="$ADMIN_PUBLIC_IP"; VPN_SUBNET="$ADMIN_SUBNET"; VPN_GW="$ADMIN_GW"
+        VPN_IF="$ADMIN_IF"; VPN_LOCAL_IP="$ADMIN_LOCAL_IP"; VPN_PUBLIC_IP="$ADMIN_PUBLIC_IP"; VPN_SUBNET="$ADMIN_SUBNET"; VPN_GW="$ADMIN_GW"; USE_PBR_DUAL=0
     else
         prompt_choice "Выберите IP1 (Management / Панель)" "$_da" ADM_IDX "${_vopts[@]}"
         _dv=""
@@ -1171,6 +1171,7 @@ if [ "${#DETECTED_IPS_ROWS[@]}" -ge 2 ]; then
         done
         IFS='|' read -r ADMIN_IF ADMIN_LOCAL_IP ADMIN_PUBLIC_IP ADMIN_SUBNET ADMIN_GW <<< "${DETECTED_IPS_ROWS[$((ADM_IDX - 1))]}"
         IFS='|' read -r VPN_IF VPN_LOCAL_IP VPN_PUBLIC_IP VPN_SUBNET VPN_GW <<< "${DETECTED_IPS_ROWS[$((VPN_IDX - 1))]}"
+        USE_PBR_DUAL=0
         if [ "$VPN_IF" != "$ADMIN_IF" ] || { [ -n "$VPN_GW" ] && [ "$VPN_GW" != "$ADMIN_GW" ]; }; then
             USE_PBR_DUAL=1
             if [ -z "$VPN_GW" ] && [ "$VPN_IF" != "$ADMIN_IF" ]; then
@@ -1187,6 +1188,7 @@ if [ "${#DETECTED_IPS_ROWS[@]}" -ge 2 ]; then
     DEFAULT_IF="$ADMIN_IF"
 else
     NET_TOPOLOGY="single"
+    USE_PBR_DUAL=0
     if [ "${#DETECTED_IPS_ROWS[@]}" -ge 1 ]; then
         IFS='|' read -r ADMIN_IF ADMIN_LOCAL_IP ADMIN_PUBLIC_IP ADMIN_SUBNET ADMIN_GW <<< "${DETECTED_IPS_ROWS[0]}"
     else
@@ -1491,7 +1493,11 @@ scan_subnet_reality_sni() {
     esac
 
     local self_ip="" scan_cidr=""
-    self_ip=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src") {print $(i+1); exit}}' || true)
+    if [ "${NET_TOPOLOGY:-single}" = "dual_iso" ] && [ -n "${VPN_PUBLIC_IP:-}" ]; then
+        self_ip="$VPN_PUBLIC_IP"
+    else
+        self_ip=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src") {print $(i+1); exit}}' || true)
+    fi
     scan_cidr=$(SELF_IP="$self_ip" python3 - << 'EOF_CHK_SELFIP'
 import ipaddress, os
 raw = os.environ.get("SELF_IP", "").strip()
@@ -1563,7 +1569,7 @@ EOF_CHK_EXTIP
         return 1
     fi
 
-    local excl_list="${PRIMARY_DOMAIN} ${AGH_DOMAIN:-} ${STEAL_DOMAINS[*]:-}"
+    local excl_list="${PRIMARY_DOMAIN} ${NODE_DOMAIN:-} ${AGH_DOMAIN:-} ${STEAL_DOMAINS[*]:-}"
     local filtered_rows=""
     filtered_rows=$(SCAN_CSV="$csv_out" SELF_IP="$self_ip" EXCLUDE_DOMAINS="$excl_list" python3 - << 'EOF_REALITL_FILTER'
 import csv
@@ -1692,7 +1698,1449 @@ EOF_REALITL_FILTER
     return 0
 }
 
-XUI_ENV_LINE=$(python3 - << 'EOF_XUI_ENV_EARLY'
+is_valid_real_cert() {
+    local cert_f="$1"
+    local key_f="$2"
+    [ -s "$cert_f" ] && [ -s "$key_f" ] || return 1
+    openssl x509 -in "$cert_f" -noout -checkend 604800 >/dev/null 2>&1 || return 1
+    local iss subj
+    iss=$(openssl x509 -in "$cert_f" -noout -issuer 2>/dev/null | sed 's/^issuer=//' || echo "")
+    subj=$(openssl x509 -in "$cert_f" -noout -subject 2>/dev/null | sed 's/^subject=//' || echo "")
+    [ -n "$iss" ] && [ "$iss" != "$subj" ] || return 1
+    local c_pub k_pub
+    c_pub=$(openssl x509 -in "$cert_f" -noout -pubkey 2>/dev/null | openssl md5 2>/dev/null || echo "c")
+    k_pub=$(openssl pkey -in "$key_f" -pubout 2>/dev/null | openssl md5 2>/dev/null || echo "k")
+    [ "$c_pub" = "$k_pub" ]
+}
+
+SSL_EMERGENCY_DIR="/etc/ssl/emergency"
+
+get_ssl_cert_dir() {
+    local dom="$1"
+    if [ -s "${SSL_BASE_DIR}/$dom/fullchain.pem" ] && [ -s "${SSL_BASE_DIR}/$dom/privkey.pem" ]; then
+        printf '%s' "${SSL_BASE_DIR}/$dom"
+    elif [ -s "${SSL_EMERGENCY_DIR}/$dom/fullchain.pem" ] && [ -s "${SSL_EMERGENCY_DIR}/$dom/privkey.pem" ]; then
+        printf '%s' "${SSL_EMERGENCY_DIR}/$dom"
+    else
+        printf '%s' "${SSL_BASE_DIR}/$dom"
+    fi
+}
+
+gen_emergency_selfsigned() {
+    local dom="$1"
+    local ed="${SSL_EMERGENCY_DIR}/$dom"
+    mkdir -p "$SSL_EMERGENCY_DIR" "$ed"
+    chmod 755 "$SSL_EMERGENCY_DIR" "$ed"
+    (
+        umask 077
+        openssl req -x509 -nodes -newkey rsa:2048 -days 365 \
+            -keyout "${ed}/privkey.pem" \
+            -out "${ed}/fullchain.pem" \
+            -subj "/CN=$dom" \
+            -addext "subjectAltName=DNS:$dom" >/dev/null 2>&1
+    )
+    chmod 644 "${ed}/fullchain.pem"
+    chmod 600 "${ed}/privkey.pem"
+}
+
+generate_decoy_site() {
+    local site_type="${1:-steal}"
+    local target_dir="$2"
+    local dom_label="${3:-edge}"
+    local ngx_u="${4:-${NGINX_USER:-www-data}}"
+    local force_regen="${5:-0}"
+
+    mkdir -p "$target_dir"
+    chmod 0755 "$target_dir"
+
+    if [ -f "${target_dir}/.custom" ]; then
+        chown -R "${ngx_u}:${ngx_u}" "$target_dir" 2>/dev/null || true
+        ok "Сохранена пользовательская заглушка (.custom) в ${target_dir}."
+        return 0
+    fi
+    if [ "$force_regen" -eq 0 ] && [ -s "${target_dir}/index.html" ] && [ -s "${target_dir}/favicon.svg" ] && ls "${target_dir}"/*.css >/dev/null 2>&1; then
+        chown -R "${ngx_u}:${ngx_u}" "$target_dir" 2>/dev/null || true
+        return 0
+    fi
+
+    SITE_TYPE="$site_type" TARGET_DIR="$target_dir" DOM_LABEL="$dom_label" python3 - << 'EOF_DECOY_GEN'
+# -*- coding: utf-8 -*-
+import glob
+import hashlib
+import html
+import os
+import secrets
+
+site_type = os.environ.get("SITE_TYPE", "steal")
+target_dir = os.environ["TARGET_DIR"]
+dom_label = os.environ.get("DOM_LABEL", "edge")
+
+PALETTES = [
+    ("#0b0f14", "#131922", "#263040", "#f0f6fc", "#8b949e", "#58a6ff", "rgba(56,139,253,0.14)", "rgba(56,139,253,0.35)"),
+    ("#0d1117", "#161b22", "#30363d", "#f0f6fc", "#8b949e", "#3fb950", "rgba(46,160,67,0.15)", "rgba(46,160,67,0.4)"),
+    ("#111318", "#1a1d24", "#2d323d", "#f3f4f6", "#9ca3af", "#38bdf8", "rgba(56,189,248,0.14)", "rgba(56,189,248,0.35)"),
+    ("#0f1419", "#182029", "#2c3643", "#e7e9ea", "#8b98a5", "#f59e0b", "rgba(245,158,11,0.14)", "rgba(245,158,11,0.35)"),
+    ("#121316", "#1b1d22", "#2e313a", "#eceef2", "#9aa0aa", "#34d399", "rgba(52,211,153,0.14)", "rgba(52,211,153,0.35)"),
+    ("#090d16", "#111827", "#1f2937", "#f9fafb", "#9ca3af", "#a78bfa", "rgba(167,139,250,0.14)", "rgba(167,139,250,0.35)"),
+    ("#141218", "#1d1a24", "#332e40", "#f4f3f8", "#a19bb0", "#fb7185", "rgba(251,113,133,0.14)", "rgba(251,113,133,0.35)"),
+    ("#0c1415", "#142022", "#25383b", "#ecfeff", "#88a4a8", "#2dd4bf", "rgba(45,212,191,0.14)", "rgba(45,212,191,0.35)"),
+    ("#151412", "#201e1a", "#38342d", "#fafaf9", "#a8a29e", "#fbbf24", "rgba(251,191,36,0.14)", "rgba(251,191,36,0.35)"),
+    ("#0e1017", "#171a26", "#2b3044", "#eef2ff", "#94a3b8", "#818cf8", "rgba(129,140,248,0.14)", "rgba(129,140,248,0.35)"),
+]
+
+THEMES = [
+    ("Telemetry Ingestion Gateway", "High-throughput event collection and metric aggregation collector. Direct browser directory listing is disabled.", "Collector: Ready", "telemetry", "v2.4"),
+    ("Regional Artifact Mirror", "Immutable build artifact cache and checksum verification endpoint for automated pipelines.", "Mirror: Synced", "mirror", "v3.1"),
+    ("Snapshot Replication Endpoint", "Incremental block snapshot receiver and cold-storage index synchronization service.", "Replication: Active", "snap", "v1.9"),
+    ("Time-Series Buffer Node", "Low-latency metric ring-buffer and rollup storage partition. Public query API requires client certificate.", "Buffer: Online", "tsdb", "v4.0"),
+    ("Edge Storage Index", "Stateless object manifest resolver and segmented chunk delivery worker.", "Index: Operational", "chunk", "v2.8"),
+    ("Package Cache Relay", "Internal dependency mirror and verified tarball caching endpoint for CI runners.", "Cache: Warm", "pkg", "v3.6"),
+    ("Webhook Dispatch Worker", "Asynchronous event delivery queue and signed payload retry worker.", "Queue: Healthy", "dispatch", "v2.1"),
+    ("Binary Distribution Mirror", "Checksummed release distribution node for automated deployment agents.", "Sync: Verified", "dist", "v5.2"),
+    ("Archive Sync Gateway", "Deduplicated cold-archive ingest service with append-only segment integrity checks.", "Archive: Locked", "arc", "v1.7"),
+    ("Cluster Health Probe", "Internal availability beacon and latency telemetry responder for regional nodes.", "Probe: Nominal", "beacon", "v3.0"),
+]
+
+USED_MARK = "/var/www/.mpc_used_decoy_themes"
+used_set = set()
+if os.path.isfile(USED_MARK):
+    try:
+        with open(USED_MARK, "r", encoding="utf-8", errors="ignore") as f:
+            used_set = {ln.strip() for ln in f if ln.strip()}
+    except Exception:
+        used_set = set()
+
+avail_idx = [i for i in range(len(THEMES)) if str(i) not in used_set]
+if not avail_idx:
+    avail_idx = list(range(len(THEMES)))
+t_idx = avail_idx[secrets.randbelow(len(avail_idx))]
+used_set.add(str(t_idx))
+if len(used_set) >= len(THEMES):
+    used_set = {str(t_idx)}
+try:
+    with os.fdopen(os.open(USED_MARK + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as fw:
+        fw.write("\n".join(sorted(used_set)) + "\n")
+    os.replace(USED_MARK + ".tmp", USED_MARK)
+except Exception:
+    pass
+
+pal = PALETTES[secrets.randbelow(len(PALETTES))]
+title_txt, desc_txt, badge_txt, slug_p, ver_lbl = THEMES[t_idx]
+bg, card_bg, border_c, fg, muted, accent, tag_bg, tag_bd = pal
+uid_hex = secrets.token_hex(3)
+node_tag = hashlib.sha256(f"{dom_label}:{uid_hex}:{site_type}".encode("utf-8")).hexdigest()[:8]
+css_name = f"{slug_p}-{uid_hex}.css"
+cls_card = f"panel-{uid_hex}"
+cls_badge = f"state-{uid_hex}"
+cls_meta = f"meta-{uid_hex}"
+rad_card = 10 + secrets.randbelow(12)
+pad_y = 28 + secrets.randbelow(14)
+pad_x = 24 + secrets.randbelow(14)
+align_mode = "left" if secrets.randbelow(2) == 0 else "center"
+font_stack = (
+    'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif'
+    if secrets.randbelow(2) == 0
+    else '"Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif'
+)
+layout_kind = secrets.randbelow(3)
+
+svg_kind = secrets.randbelow(4)
+c1 = accent
+c2 = PALETTES[(PALETTES.index(pal) + 3) % len(PALETTES)][5]
+c3 = PALETTES[(PALETTES.index(pal) + 6) % len(PALETTES)][5]
+svg_uid = f"{site_type}-{secrets.token_hex(5)}"
+if svg_kind == 0:
+    svg_body = (
+        f'<rect width="100" height="100" rx="22" fill="{card_bg}"/>'
+        f'<polygon points="50,14 84,34 84,66 50,86 16,66 16,34" fill="none" stroke="{c1}" stroke-width="6"/>'
+        f'<circle cx="50" cy="50" r="14" fill="{c2}"/>'
+    )
+elif svg_kind == 1:
+    svg_body = (
+        f'<circle cx="50" cy="50" r="46" fill="{card_bg}" stroke="{border_c}" stroke-width="4"/>'
+        f'<rect x="26" y="26" width="20" height="20" rx="4" fill="{c1}"/>'
+        f'<rect x="54" y="26" width="20" height="20" rx="4" fill="{c2}"/>'
+        f'<rect x="26" y="54" width="20" height="20" rx="4" fill="{c3}"/>'
+        f'<rect x="54" y="54" width="20" height="20" rx="4" fill="{c1}"/>'
+    )
+elif svg_kind == 2:
+    svg_body = (
+        f'<rect width="100" height="100" rx="18" fill="{bg}"/>'
+        f'<circle cx="50" cy="50" r="34" fill="none" stroke="{c1}" stroke-width="6" stroke-dasharray="140 60"/>'
+        f'<circle cx="50" cy="50" r="18" fill="none" stroke="{c2}" stroke-width="5"/>'
+        f'<circle cx="50" cy="50" r="6" fill="{fg}"/>'
+    )
+else:
+    svg_body = (
+        f'<rect width="100" height="100" rx="20" fill="{card_bg}"/>'
+        f'<path d="M50 14 L82 28 V52 C82 70 68 82 50 88 C32 82 18 70 18 52 V28 Z" fill="none" stroke="{c1}" stroke-width="6"/>'
+        f'<polyline points="36,52 46,62 66,40" fill="none" stroke="{c2}" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>'
+    )
+svg_str = f'<svg viewBox="0 0 100 100" width="100" height="100" xmlns="http://www.w3.org/2000/svg" data-v="{svg_uid}">{svg_body}</svg>\n'
+
+css_str = f""":root {{ color-scheme: dark; }}
+* {{ box-sizing: border-box; margin: 0; padding: 0; }}
+body {{
+    min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    background: {bg}; color: {fg}; font-family: {font_stack}; text-align: {align_mode}; padding: 24px;
+}}
+.{cls_card} {{
+    width: 100%; max-width: {520 + secrets.randbelow(90)}px; background: {card_bg};
+    border: 1px solid {border_c}; border-radius: {rad_card}px; padding: {pad_y}px {pad_x}px;
+}}
+.{cls_card} h1 {{ font-size: {20 + secrets.randbelow(4)}px; font-weight: 600; color: {fg}; margin-bottom: 10px; }}
+.{cls_card} p {{ font-size: 14px; color: {muted}; line-height: 1.55; }}
+.{cls_badge} {{
+    display: inline-block; margin-top: 16px; padding: 4px 12px; font-size: 12px; border-radius: 999px;
+    background: {tag_bg}; color: {accent}; border: 1px solid {tag_bd};
+}}
+.{cls_meta} {{
+    margin-top: 14px; font-size: 12px; color: {muted}; font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}}
+"""
+
+t_esc = html.escape(title_txt)
+d_esc = html.escape(desc_txt)
+b_esc = html.escape(badge_txt)
+
+if layout_kind == 0:
+    main_html = f'<main class="{cls_card}"><h1>{t_esc}</h1><p>{d_esc}</p><span class="{cls_badge}">{b_esc}</span></main>'
+elif layout_kind == 1:
+    main_html = f'<main class="{cls_card}"><span class="{cls_badge}">{b_esc}</span><h1>{t_esc}</h1><p>{d_esc}</p><div class="{cls_meta}">build:{ver_lbl} | slot:{node_tag}</div></main>'
+else:
+    main_html = f'<main class="{cls_card}"><h1>{t_esc}</h1><p>{d_esc}</p><div class="{cls_meta}">instance:{node_tag} ({ver_lbl})</div><span class="{cls_badge}">{b_esc}</span></main>'
+
+html_str = (
+    f'<!DOCTYPE html>\n<html lang="en">\n<head>\n'
+    f'    <meta charset="UTF-8">\n'
+    f'    <meta name="viewport" content="width=device-width, initial-scale=1.0">\n'
+    f'    <title>{t_esc}</title>\n'
+    f'    <link rel="icon" type="image/svg+xml" href="/favicon.svg">\n'
+    f'    <link rel="stylesheet" href="/{css_name}">\n'
+    f'</head>\n<body data-rel="{node_tag}">\n    {main_html}\n</body>\n</html>\n'
+)
+
+robots_variants = [
+    "User-agent: *\nDisallow: /\n",
+    "User-agent: *\nDisallow: /internal/\nAllow: /\n",
+    "User-agent: *\nAllow: /\n",
+]
+robots_str = robots_variants[secrets.randbelow(len(robots_variants))]
+
+for old_css in glob.glob(os.path.join(target_dir, "*.css")):
+    try:
+        os.remove(old_css)
+    except Exception:
+        pass
+
+for fn, body in (("favicon.svg", svg_str), (css_name, css_str), ("index.html", html_str), ("robots.txt", robots_str)):
+    fp = os.path.join(target_dir, fn)
+    tp = fp + ".tmp"
+    with open(tp, "w", encoding="utf-8") as fw:
+        fw.write(body)
+    os.chmod(tp, 0o644)
+    os.replace(tp, fp)
+EOF_DECOY_GEN
+    chown -R "${ngx_u}:${ngx_u}" "$target_dir" 2>/dev/null || true
+    return 0
+}
+
+run_addon_inbound_mode() {
+    echo
+    echo -e "${CYAN}=====================================================================${NC}"
+    echo -e "${GREEN}  РЕЖИМ [3]: Точечное добавление REALITY / xHTTP (Add-On / Slave)     ${NC}"
+    echo -e "${CYAN}=====================================================================${NC}"
+
+    local db_p="${EXISTING_DB_PATH:-${XUI_DB_DIR:-/etc/x-ui}/x-ui.db}"
+    [ -f "$db_p" ] || die "База 3X-UI не найдена: $db_p"
+    [ -f /etc/nginx/nginx.conf ] || die "Конфигурация /etc/nginx/nginx.conf не найдена; выполните сначала базовую установку."
+    [ -f /etc/nginx/stream.d/00-stream.conf ] || die "Не найден /etc/nginx/stream.d/00-stream.conf; выполните сначала базовую установку."
+    [ -f /etc/nginx/conf.d/01-main.conf ] || die "Не найден /etc/nginx/conf.d/01-main.conf; выполните сначала базовую установку."
+    command -v nginx >/dev/null 2>&1 || die "Nginx не установлен."
+    nginx -t >/dev/null 2>&1 || die "Текущая конфигурация Nginx содержит ошибки (nginx -t); исправьте перед добавлением инбаунда."
+
+    local xui_bin="/usr/local/x-ui/x-ui"
+    [ -x "$xui_bin" ] || die "Бинарник 3X-UI не найден: $xui_bin"
+
+    local sys_arch xray_bin=""
+    sys_arch=$(uname -m)
+    local -a xray_cands=("${XUI_BIN_DIR:-/usr/local/x-ui/bin}/xray")
+    case "$sys_arch" in
+        x86_64) xray_cands=("${XUI_BIN_DIR:-/usr/local/x-ui/bin}/xray-linux-amd64" "${XUI_BIN_DIR:-/usr/local/x-ui/bin}/xray") ;;
+        aarch64|arm64) xray_cands=("${XUI_BIN_DIR:-/usr/local/x-ui/bin}/xray-linux-arm64" "${XUI_BIN_DIR:-/usr/local/x-ui/bin}/xray-linux-arm64-v8a" "${XUI_BIN_DIR:-/usr/local/x-ui/bin}/xray") ;;
+    esac
+    for _xc in "${xray_cands[@]}"; do
+        if [ -x "$_xc" ]; then xray_bin="$_xc"; break; fi
+    done
+    [ -x "$xray_bin" ] || die "Бинарник Xray-core не найден в ${XUI_BIN_DIR:-/usr/local/x-ui/bin}/."
+
+    NGINX_USER="nginx"
+    id -u nginx >/dev/null 2>&1 || NGINX_USER="www-data"
+    WEBROOT="/var/www/html"
+    REALITY_FALLBACK_PORT="9443"
+
+    local addon_cfg_raw
+    addon_cfg_raw=$(python3 - << 'EOF_ADDON_CFG_READ'
+import json, os, re
+p_dom = ""
+n_dom = ""
+topo = "single"
+adm_pub = ""
+vpn_pub = ""
+agh_dom = ""
+p_path = "/my-3x-panel/"
+s_path = "/my-post-key/"
+if os.path.isfile("/etc/myprivatecloud/config.json"):
+    try:
+        d = json.load(open("/etc/myprivatecloud/config.json", "r", encoding="utf-8"))
+        topo = str(d.get("net_topology") or "single").strip()
+        p_dom = str(d.get("primary_domain") or "").strip().lower()
+        n_dom = str(d.get("node_domain") or "").strip().lower()
+        adm_pub = str(d.get("admin_public_ip") or "").strip()
+        vpn_pub = str(d.get("vpn_public_ip") or "").strip()
+        agh_dom = str(d.get("agh_domain") or "").strip().lower()
+        p_path = str(d.get("panel_path") or p_path).strip()
+        s_path = str(d.get("sub_path") or s_path).strip()
+    except Exception:
+        pass
+if os.path.isfile("/etc/nginx/conf.d/01-main.conf"):
+    m_txt = open("/etc/nginx/conf.d/01-main.conf", "r", encoding="utf-8", errors="ignore").read()
+    if not p_dom:
+        m1 = re.search(r"server_name\s+([^;\s_]+);", m_txt)
+        if m1:
+            p_dom = m1.group(1).strip().lower()
+    if not n_dom and topo == "dual_iso":
+        names = re.findall(r"server_name\s+([^;\s_]+);", m_txt)
+        for nm in names:
+            if nm.lower() != p_dom:
+                n_dom = nm.lower()
+                break
+print("|".join([topo, p_dom, n_dom or p_dom, adm_pub, vpn_pub, agh_dom, p_path, s_path]))
+EOF_ADDON_CFG_READ
+    )
+    IFS='|' read -r NET_TOPOLOGY PRIMARY_DOMAIN NODE_DOMAIN ADMIN_PUBLIC_IP VPN_PUBLIC_IP AGH_DOMAIN PANEL_PATH SUB_PATH <<< "$addon_cfg_raw"
+    [ -n "${PRIMARY_DOMAIN:-}" ] || die "Не удалось определить PRIMARY_DOMAIN из /etc/myprivatecloud/config.json или /etc/nginx/conf.d/01-main.conf."
+    NODE_DOMAIN="${NODE_DOMAIN:-$PRIMARY_DOMAIN}"
+
+    SSL_ENGINE_CHOICE="1"
+    SSL_BASE_DIR="/etc/letsencrypt/live"
+    if grep -q '/etc/ssl/acme/' /etc/nginx/conf.d/01-main.conf 2>/dev/null || { [ -x /root/.acme.sh/acme.sh ] && [ -d /etc/ssl/acme ] && [ -n "$(ls -A /etc/ssl/acme 2>/dev/null || true)" ]; }; then
+        SSL_ENGINE_CHOICE="2"
+        SSL_BASE_DIR="/etc/ssl/acme"
+    fi
+
+    NGINX_PQ_CURVES_LINE=""
+    local ngx_ossl_ver
+    ngx_ossl_ver=$(nginx -V 2>&1 | sed -nE 's/.*(running|built) with OpenSSL ([0-9]+\.[0-9]+\.[0-9]+).*/\2/p' | tail -n1 || true)
+    if openssl list -tls-groups 2>/dev/null | grep -qi 'X25519MLKEM768'; then
+        if [ -z "$ngx_ossl_ver" ] || dpkg --compare-versions "$ngx_ossl_ver" "ge" "3.5.0" 2>/dev/null; then
+            NGINX_PQ_CURVES_LINE="    ssl_ecdh_curve X25519MLKEM768:X25519:prime256v1:secp384r1;"
+        fi
+    fi
+
+    # Сканирование уже занятых портов, доменов и URI-путей в БД и Nginx
+    local scan_state_raw
+    scan_state_raw=$(DB_P="$db_p" python3 - << 'EOF_ADDON_SCAN_DB'
+import glob, json, os, re, sqlite3
+db_p = os.environ["DB_P"]
+ports = {}
+used_doms = set()
+used_paths = set()
+conn = sqlite3.connect(f"file:{db_p}?mode=ro", uri=True, timeout=5.0)
+cur = conn.cursor()
+ib_cols = {r[1] for r in cur.execute("PRAGMA table_info(inbounds)").fetchall()}
+parts, params = [], []
+if "node_id" in ib_cols:
+    parts.append("(node_id IS NULL OR node_id = 0)")
+if "origin_node_guid" in ib_cols:
+    pg = cur.execute("SELECT value FROM settings WHERE key='panelGuid' LIMIT 1").fetchone()
+    pgv = str(pg[0]).strip() if pg and pg[0] else ""
+    if pgv:
+        parts.append("(origin_node_guid IS NULL OR origin_node_guid = '' OR origin_node_guid = ?)")
+        params.append(pgv)
+    else:
+        parts.append("(origin_node_guid IS NULL OR origin_node_guid = '')")
+nc = (" WHERE " + " AND ".join(parts)) if parts else ""
+for p, proto, tag, st_raw in cur.execute(f"SELECT port, protocol, tag, stream_settings FROM inbounds{nc}", params).fetchall():
+    if str(p).isdigit():
+        ports[int(p)] = f"{proto}:{tag}"
+    try:
+        st = json.loads(st_raw) if st_raw else {}
+    except Exception:
+        st = {}
+    for sn in st.get("realitySettings", {}).get("serverNames", []):
+        if sn:
+            used_doms.add(str(sn).strip().lower())
+    xp = str(st.get("xhttpSettings", {}).get("path", "")).strip()
+    if xp:
+        used_paths.add("/" + xp.strip("/") + "/")
+for k, v in cur.execute("SELECT key, value FROM settings WHERE key IN ('webBasePath','subPath','subJsonPath','subClashPath')").fetchall():
+    if v:
+        used_paths.add("/" + str(v).strip().strip("/") + "/")
+conn.close()
+for cf in glob.glob("/etc/nginx/conf.d/*.conf") + glob.glob("/etc/nginx/stream.d/*.conf"):
+    try:
+        txt = open(cf, "r", encoding="utf-8", errors="ignore").read()
+    except Exception:
+        continue
+    for m in re.findall(r"server_name\s+([^;]+);", txt):
+        for tok in m.split():
+            if tok != "_" and "." in tok:
+                used_doms.add(tok.strip().lower())
+    for m in re.findall(r"^\s*([a-z0-9.-]+\.[a-z]{2,})\s+\S+;", txt, re.M):
+        used_doms.add(m.strip().lower())
+print(json.dumps({"ports": ports, "domains": sorted(used_doms), "paths": sorted(used_paths)}))
+EOF_ADDON_SCAN_DB
+    )
+
+    local addon_do_steal=0 addon_do_classic=0 addon_do_xhttp=0
+    if [ "$ADDON_REQ_REALITY" -eq 0 ] && [ "$ADDON_REQ_XHTTP" -eq 0 ]; then
+        echo -e "  ${WHITE}Выберите, что добавить на существующий сервер:${NC}"
+        prompt_yes_no "  1) Добавить Steal-Oneself REALITY (+ SSL + Nginx SNI/Fallback)" "y" && addon_do_steal=1 || addon_do_steal=0
+        prompt_yes_no "  2) Добавить Classic External REALITY (+ Nginx SNI)" "n" && addon_do_classic=1 || addon_do_classic=0
+        prompt_yes_no "  3) Добавить VLESS xHTTP (ML-KEM-768 + Nginx H2)" "n" && addon_do_xhttp=1 || addon_do_xhttp=0
+    else
+        if [ "$ADDON_REQ_REALITY" -eq 1 ]; then
+            echo -e "  ${WHITE}Тип REALITY для добавления:${NC}"
+            echo -e "    1) ${GREEN}Steal-Oneself REALITY${NC} (свой поддомен + SSL + Fallback :9443)"
+            echo -e "    2) ${CYAN}Classic External REALITY${NC} (сторонний глобальный SNI)"
+            echo -e "    3) ${YELLOW}Оба варианта${NC}"
+            local r_type_ch="1"
+            prompt_choice "  Выберите тип REALITY" "1" r_type_ch "1" "2" "3"
+            case "$r_type_ch" in
+                1) addon_do_steal=1 ;;
+                2) addon_do_classic=1 ;;
+                3) addon_do_steal=1; addon_do_classic=1 ;;
+            esac
+        fi
+        if [ "$ADDON_REQ_XHTTP" -eq 1 ]; then
+            addon_do_xhttp=1
+        fi
+    fi
+
+    if [ "$addon_do_steal" -eq 0 ] && [ "$addon_do_classic" -eq 0 ] && [ "$addon_do_xhttp" -eq 0 ]; then
+        ok "Ничего не выбрано для добавления. Выход без изменений."
+        return 0
+    fi
+
+    _addon_next_free_port() {
+        local p="$1"
+        while [ "$p" -le 65535 ]; do
+            local in_db
+            in_db=$(SCAN_JSON="$scan_state_raw" P_CHK="$p" python3 -c "import json,os; d=json.loads(os.environ['SCAN_JSON']); print('1' if os.environ['P_CHK'] in {str(k) for k in d['ports']} else '0')")
+            if [ "$in_db" = "0" ] && validate_port "$p" && is_tcp_port_free "$p" "strict"; then
+                echo "$p"
+                return 0
+            fi
+            p=$((p + 1))
+        done
+        echo "$1"
+    }
+
+    _addon_port_in_db_info() {
+        SCAN_JSON="$scan_state_raw" P_CHK="$1" python3 -c "import json,os; d=json.loads(os.environ['SCAN_JSON']); print(d['ports'].get(str(os.environ['P_CHK']), ''))"
+    }
+
+    local -a NEW_STEAL_ITEMS=()   # "port|doms_csv|db_mode" (db_mode: create|wrap_only)
+    local -a NEW_STEAL_DOMS=()
+    local -a NEW_CLASSIC_ITEMS=() # "port|snis_csv|db_mode"
+    local -a NEW_XHTTP_ITEMS=()   # "port|path|db_mode|flow_pol|mlkem"
+    local -a ALL_USED_DOMS=()
+    mapfile -t ALL_USED_DOMS < <(SCAN_JSON="$scan_state_raw" python3 -c "import json,os; print('\n'.join(json.loads(os.environ['SCAN_JSON'])['domains']))")
+    local -a ALL_USED_PATHS=()
+    mapfile -t ALL_USED_PATHS < <(SCAN_JSON="$scan_state_raw" python3 -c "import json,os; print('\n'.join(json.loads(os.environ['SCAN_JSON'])['paths']))")
+
+    local addon_need_db=0
+    local attach_all_clients="0"
+
+    # Сбор параметров Steal-Oneself REALITY
+    if [ "$addon_do_steal" -eq 1 ]; then
+        while true; do
+            local def_sp p_val="" db_info db_mode="create"
+            def_sp=$(_addon_next_free_port 45443)
+            while true; do
+                prompt_default "  Локальный порт Xray для Steal-Oneself" "$def_sp" p_val
+                p_val=$(echo "$p_val" | tr -d '[:space:]')
+                if ! validate_port "$p_val"; then
+                    warn "Некорректный порт '$p_val' (допустимы 1024-65535)."
+                    continue
+                fi
+                if in_array "$p_val" "${USED_TCP_PORTS_REG[@]:-}"; then
+                    warn "Порт $p_val уже выбран на этом шаге."
+                    continue
+                fi
+                db_info=$(_addon_port_in_db_info "$p_val")
+                if [ -n "$db_info" ]; then
+                    if [[ "$db_info" == vless:* ]]; then
+                        warn "Порт $p_val уже есть в x-ui.db (${db_info})."
+                        echo -e "    1) ${GREEN}Добавить только SSL + Nginx-обвязку для порта $p_val (БД/инбаунд не менять)${NC}"
+                        echo -e "    2) ${CYAN}Выбрать другой свободный порт для нового инбаунда${NC}"
+                        local pw_ch="1"
+                        prompt_choice "    Ваш выбор" "1" pw_ch "1" "2"
+                        if [ "$pw_ch" = "1" ]; then
+                            db_mode="wrap_only"
+                            break
+                        fi
+                        continue
+                    else
+                        warn "Порт $p_val занят другим протоколом в x-ui.db (${db_info})."
+                        continue
+                    fi
+                elif ! is_tcp_port_free "$p_val" "strict"; then
+                    warn "Порт $p_val/tcp уже занят другим процессом или зарезервирован."
+                    continue
+                fi
+                break
+            done
+            USED_TCP_PORTS_REG+=("$p_val")
+            [ "$db_mode" = "create" ] && addon_need_db=1
+
+            local base_s_dom="${PRIMARY_DOMAIN#www.}"
+            [ "${NET_TOPOLOGY:-single}" = "dual_iso" ] && base_s_dom="${NODE_DOMAIN#www.}"
+            local def_s_dom="cdn2.${base_s_dom}"
+            if ! in_array "cdn.${base_s_dom}" "${ALL_USED_DOMS[@]:-}"; then
+                def_s_dom="cdn.${base_s_dom}"
+            fi
+            local doms_csv="" added_s=0 s_dom=""
+            echo -e "${CYAN}  Введите Steal-домены для порта $p_val (для завершения — пусто и Enter):${NC}"
+            while true; do
+                if [ "$added_s" -eq 0 ]; then
+                    prompt_default "    Поддомен Steal-Oneself" "$def_s_dom" s_dom
+                else
+                    echo -en "    Поддомен Steal-Oneself (Enter для завершения): "
+                    read -r s_dom
+                fi
+                s_dom=$(echo "$s_dom" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')
+                if [ -z "$s_dom" ]; then
+                    if [ "$added_s" -eq 0 ]; then
+                        warn "    Укажите хотя бы один домен!"
+                        continue
+                    fi
+                    break
+                fi
+                if [ "$s_dom" = "$PRIMARY_DOMAIN" ] || [ "$s_dom" = "$NODE_DOMAIN" ] || [ "$s_dom" = "${AGH_DOMAIN:-}" ]; then
+                    warn "    ОШИБКА КОЛЛИЗИИ: '$s_dom' уже используется панелью/нодой/AGH!"
+                    continue
+                fi
+                if [[ ! "$s_dom" =~ ^([a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?\.)+[a-zA-Z]{2,}$ ]]; then
+                    warn "    Некорректный формат домена: '$s_dom'."
+                    continue
+                fi
+                if in_array "$s_dom" "${ALL_USED_DOMS[@]:-}"; then
+                    warn "    Домен '$s_dom' уже прописан в конфигурации Nginx/БД."
+                    continue
+                fi
+                ALL_USED_DOMS+=("$s_dom")
+                NEW_STEAL_DOMS+=("$s_dom")
+                doms_csv="${doms_csv:+${doms_csv},}${s_dom}"
+                added_s=$((added_s + 1))
+                ok "    Домен $s_dom подготовлен для порта $p_val"
+            done
+            NEW_STEAL_ITEMS+=("${p_val}|${doms_csv}|${db_mode}")
+            if ! prompt_yes_no "  Добавить ещё один порт Steal-Oneself?" "n"; then
+                break
+            fi
+        done
+    fi
+
+    # Сбор параметров Classic External REALITY
+    if [ "$addon_do_classic" -eq 1 ]; then
+        if [ "${REALITY_SCAN_DONE:-0}" -eq 0 ]; then
+            if prompt_yes_no "  Просканировать подсеть /24 через RealiTLScanner v0.2.3 для подбора соседних SNI?" "n"; then
+                scan_subnet_reality_sni || true
+            fi
+            REALITY_SCAN_DONE=1
+        fi
+        while true; do
+            local def_cp cp_val="" c_db_info c_db_mode="create"
+            def_cp=$(_addon_next_free_port 46443)
+            while true; do
+                prompt_default "  Локальный порт Xray для Classic REALITY" "$def_cp" cp_val
+                cp_val=$(echo "$cp_val" | tr -d '[:space:]')
+                if ! validate_port "$cp_val"; then
+                    warn "Некорректный порт '$cp_val' (1024-65535)."
+                    continue
+                fi
+                if in_array "$cp_val" "${USED_TCP_PORTS_REG[@]:-}"; then
+                    warn "Порт $cp_val уже выбран на этом шаге."
+                    continue
+                fi
+                c_db_info=$(_addon_port_in_db_info "$cp_val")
+                if [ -n "$c_db_info" ]; then
+                    if [[ "$c_db_info" == vless:* ]]; then
+                        warn "Порт $cp_val уже есть в x-ui.db (${c_db_info})."
+                        echo -e "    1) ${GREEN}Добавить только Nginx SNI-маршрут для порта $cp_val (БД/инбаунд не менять)${NC}"
+                        echo -e "    2) ${CYAN}Выбрать другой свободный порт для нового инбаунда${NC}"
+                        local cw_ch="1"
+                        prompt_choice "    Ваш выбор" "1" cw_ch "1" "2"
+                        if [ "$cw_ch" = "1" ]; then
+                            c_db_mode="wrap_only"
+                            break
+                        fi
+                        continue
+                    else
+                        warn "Порт $cp_val занят другим протоколом в x-ui.db (${c_db_info})."
+                        continue
+                    fi
+                elif ! is_tcp_port_free "$cp_val" "strict"; then
+                    warn "Порт $cp_val/tcp занят другим процессом или зарезервирован."
+                    continue
+                fi
+                break
+            done
+            USED_TCP_PORTS_REG+=("$cp_val")
+            [ "$c_db_mode" = "create" ] && addon_need_db=1
+
+            local auto_c_sni
+            if [ "${#REALITY_SCAN_SNIS[@]}" -gt 0 ]; then
+                auto_c_sni="${REALITY_SCAN_SNIS[0]}"
+            else
+                auto_c_sni=$(benchmark_sni)
+            fi
+            local snis_csv="" added_c=0 c_sni=""
+            echo -e "${CYAN}  Введите внешние SNI для порта $cp_val (для завершения — пусто и Enter):${NC}"
+            while true; do
+                if [ "$added_c" -eq 0 ]; then
+                    prompt_default "    Внешний SNI маскировки" "$auto_c_sni" c_sni
+                else
+                    echo -en "    Внешний SNI маскировки (Enter для завершения): "
+                    read -r c_sni
+                fi
+                c_sni=$(echo "$c_sni" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')
+                if [ -z "$c_sni" ]; then
+                    if [ "$added_c" -eq 0 ]; then
+                        warn "    Укажите хотя бы один SNI!"
+                        continue
+                    fi
+                    break
+                fi
+                if [[ "$c_sni" =~ ^[0-9]+$ ]] && [ "${#REALITY_SCAN_SNIS[@]}" -gt 0 ]; then
+                    if [ "$c_sni" -ge 1 ] && [ "$c_sni" -le "${#REALITY_SCAN_SNIS[@]}" ]; then
+                        c_sni="${REALITY_SCAN_SNIS[$((c_sni - 1))]}"
+                    else
+                        warn "    Некорректный номер: '$c_sni'."
+                        continue
+                    fi
+                fi
+                if [[ ! "$c_sni" =~ ^([a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?\.)+[a-zA-Z]{2,}$ ]]; then
+                    warn "    Некорректный формат SNI: '$c_sni'."
+                    continue
+                fi
+                if in_array "$c_sni" "${ALL_USED_DOMS[@]:-}"; then
+                    warn "    ОШИБКА КОЛЛИЗИИ: '$c_sni' является вашим локальным доменом или уже используется!"
+                    continue
+                fi
+                ALL_USED_DOMS+=("$c_sni")
+                snis_csv="${snis_csv:+${snis_csv},}${c_sni}"
+                added_c=$((added_c + 1))
+                ok "    SNI $c_sni подготовлен для порта $cp_val"
+            done
+            NEW_CLASSIC_ITEMS+=("${cp_val}|${snis_csv}|${c_db_mode}")
+            if ! prompt_yes_no "  Добавить ещё один порт Classic REALITY?" "n"; then
+                break
+            fi
+        done
+    fi
+
+    # Сбор параметров VLESS xHTTP
+    if [ "$addon_do_xhttp" -eq 1 ]; then
+        local def_xp xp_val="" x_db_info x_db_mode="create" x_path_def="Stream-One-Path" db_xp="" x_orig_norm=""
+        def_xp=$(_addon_next_free_port 50443)
+        while true; do
+            prompt_default "  Внутренний порт инбаунда VLESS xHTTP" "$def_xp" xp_val
+            xp_val=$(echo "$xp_val" | tr -d '[:space:]')
+            if ! validate_port "$xp_val"; then
+                warn "Некорректный порт '$xp_val' (1024-65535)."
+                continue
+            fi
+            if in_array "$xp_val" "${USED_TCP_PORTS_REG[@]:-}"; then
+                warn "Порт $xp_val уже выбран на этом шаге."
+                continue
+            fi
+            x_db_info=$(_addon_port_in_db_info "$xp_val")
+            if [ -n "$x_db_info" ]; then
+                if [[ "$x_db_info" == vless:* ]]; then
+                    warn "Порт $xp_val уже есть в x-ui.db (${x_db_info})."
+                    echo -e "    1) ${GREEN}Добавить только Nginx HTTP/2 location для порта $xp_val (БД/инбаунд не менять)${NC}"
+                    echo -e "    2) ${CYAN}Выбрать другой свободный порт для нового инбаунда${NC}"
+                    local xw_ch="1"
+                    prompt_choice "    Ваш выбор" "1" xw_ch "1" "2"
+                    if [ "$xw_ch" = "1" ]; then
+                        x_db_mode="wrap_only"
+                        db_xp=$(sqlite_ro "$db_p" "SELECT json_extract(stream_settings, '$.xhttpSettings.path') FROM inbounds WHERE port=${xp_val} AND protocol='vless' LIMIT 1;")
+                        if [ -n "$db_xp" ]; then
+                            x_path_def="${db_xp#/}"
+                            x_path_def="${x_path_def%/}"
+                            x_orig_norm="/${x_path_def}/"
+                        fi
+                        break
+                    fi
+                    continue
+                else
+                    warn "Порт $xp_val занят другим протоколом в x-ui.db (${x_db_info})."
+                    continue
+                fi
+            elif ! is_tcp_port_free "$xp_val" "strict"; then
+                warn "Порт $xp_val/tcp занят другим процессом или зарезервирован."
+                continue
+            fi
+            break
+        done
+        USED_TCP_PORTS_REG+=("$xp_val")
+        [ "$x_db_mode" = "create" ] && addon_need_db=1
+
+        if [ "$x_db_mode" != "wrap_only" ] && in_array "/${x_path_def}/" "${ALL_USED_PATHS[@]:-}"; then
+            x_path_def="Stream-H2-$(openssl rand -hex 3)"
+        fi
+        local raw_xp="" x_clean x_norm x_final_path
+        while true; do
+            prompt_path "  Секретный URI-путь для xHTTP (например: ${x_path_def})" "$x_path_def" raw_xp
+            x_clean="${raw_xp#/}"
+            x_clean="${x_clean%/}"
+            x_final_path="/${x_clean}/"
+            if [ "$x_db_mode" = "wrap_only" ] && [ -n "$db_xp" ] && [ "$x_clean" = "$x_path_def" ] && [[ "$db_xp" != */ ]]; then
+                x_final_path="/${x_clean}"
+            fi
+            x_norm="/${x_clean}/"
+            local p_conflict=0 up
+            for up in "${ALL_USED_PATHS[@]:-}"; do
+                [ -n "$up" ] || continue
+                if [ "$x_db_mode" = "wrap_only" ] && [ -n "$x_orig_norm" ] && [ "$up" = "$x_orig_norm" ]; then
+                    continue
+                fi
+                if [ "$x_norm" = "$up" ] || [[ "$x_norm" == "$up"* ]] || [[ "$up" == "$x_norm"* ]]; then
+                    p_conflict=1
+                    break
+                fi
+            done
+            if [ "$p_conflict" -eq 0 ] && [[ "$x_norm" != "/api/v1/myprivatecloud/"* ]]; then
+                ALL_USED_PATHS+=("$x_norm")
+                break
+            fi
+            warn "URI-путь '$x_final_path' пересекается с существующими путями панели, подписок или другого xHTTP."
+        done
+        NEW_XHTTP_ITEMS+=("${xp_val}|${x_final_path}|${x_db_mode}")
+    fi
+
+    if [ "$addon_need_db" -eq 1 ]; then
+        local cl_cnt
+        cl_cnt=$(sqlite_ro "$db_p" "SELECT COUNT(*) FROM clients WHERE enable = 1 AND uuid IS NOT NULL AND uuid != '';")
+        if [ "${cl_cnt:-0}" -gt 0 ]; then
+            if prompt_yes_no "  Привязать к новым инбаундам всех активных клиентов (${cl_cnt})? (n = только Test)" "n"; then
+                attach_all_clients="1"
+            fi
+        fi
+    fi
+
+    # Pre-flight проверка DNS для новых Steal-доменов
+    if [ "${#NEW_STEAL_DOMS[@]}" -gt 0 ]; then
+        local wan_chk="${VPN_PUBLIC_IP:-${ADMIN_PUBLIC_IP:-}}"
+        [ -z "$wan_chk" ] && wan_chk=$(curl -s4 --connect-timeout 4 icanhazip.com || curl -s4 --connect-timeout 4 ifconfig.me || echo "")
+        [ "${NET_TOPOLOGY:-single}" != "dual_iso" ] && [ -n "${ADMIN_PUBLIC_IP:-}" ] && wan_chk="$ADMIN_PUBLIC_IP"
+        local sd_chk res_ip
+        for sd_chk in "${NEW_STEAL_DOMS[@]}"; do
+            res_ip=""
+            if command -v dig >/dev/null 2>&1; then
+                res_ip=$(dig +short +time=2 +tries=1 "$sd_chk" @77.88.8.8 2>/dev/null | grep -Eo '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | tail -n1 || echo "")
+                [ -z "$res_ip" ] && res_ip=$(dig +short +time=2 +tries=1 "$sd_chk" @8.8.8.8 2>/dev/null | grep -Eo '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$' | tail -n1 || echo "")
+            fi
+            [ -z "$res_ip" ] && res_ip=$(getent ahostsv4 "$sd_chk" 2>/dev/null | awk '{print $1; exit}' || echo "")
+            if [ -z "$res_ip" ]; then
+                warn "Домен $sd_chk пока не резолвится в IP."
+                prompt_yes_no "Продолжить выпуск SSL для $sd_chk?" "y" || die "Отменено пользователем."
+            elif [ -n "$wan_chk" ] && [ "$res_ip" != "$wan_chk" ]; then
+                warn "Несовпадение IP: $sd_chk -> $res_ip (ожидается $wan_chk)."
+                prompt_yes_no "Продолжить выпуск SSL для $sd_chk?" "y" || die "Отменено пользователем."
+            else
+                ok "DNS проверен: $sd_chk -> $res_ip"
+            fi
+        done
+    fi
+
+    # Снятие консистентных снимков Nginx и x-ui.db перед изменениями (Rollback active)
+    rm -rf "$NGINX_PRE_BAK"
+    mkdir -p "$NGINX_PRE_BAK"
+    chmod 0700 "$NGINX_PRE_BAK"
+    [ -f /etc/nginx/nginx.conf ] && cp -a /etc/nginx/nginx.conf "$NGINX_PRE_BAK/"
+    [ -d /etc/nginx/conf.d ] && cp -a /etc/nginx/conf.d "$NGINX_PRE_BAK/"
+    [ -d /etc/nginx/stream.d ] && cp -a /etc/nginx/stream.d "$NGINX_PRE_BAK/"
+    if [ "$addon_need_db" -eq 1 ]; then
+        sqlite3 -cmd ".timeout 10000" "$db_p" "PRAGMA wal_checkpoint(TRUNCATE);" >/dev/null 2>&1 || true
+        cp -a "$db_p" "$XUI_PRE_BAK"
+        chmod 0600 "$XUI_PRE_BAK"
+    fi
+    DB_PATH="$db_p"
+    ROLLBACK_ACTIVE=1
+
+    # Выпуск SSL-сертификатов только для новых Steal-доменов без остановки Nginx
+    if [ "${#NEW_STEAL_DOMS[@]}" -gt 0 ]; then
+        local sd_ssl
+        for sd_ssl in "${NEW_STEAL_DOMS[@]}"; do
+            if [ "$SSL_ENGINE_CHOICE" = "1" ]; then
+                if is_valid_real_cert "/etc/letsencrypt/live/$sd_ssl/fullchain.pem" "/etc/letsencrypt/live/$sd_ssl/privkey.pem"; then
+                    ok "Сертификат для $sd_ssl уже существует и валиден."
+                else
+                    command -v certbot >/dev/null 2>&1 || { wait_for_apt_lock; apt-get -o DPkg::Lock::Timeout=120 install -y certbot -q; }
+                    log "Выпуск сертификата Certbot для $sd_ssl (без остановки Nginx)..."
+                    local -a cb_email_args=("--register-unsafely-without-email")
+                    if [ -f /etc/letsencrypt/cli.ini ]; then
+                        cb_email_args=()
+                    fi
+                    if certbot certonly --webroot -w "$WEBROOT" --cert-name "$sd_ssl" --expand --non-interactive --agree-tos "${cb_email_args[@]}" -d "$sd_ssl"; then
+                        ok "Сертификат для $sd_ssl получен."
+                    else
+                        warn "Не удалось выпустить Let's Encrypt для $sd_ssl."
+                        if prompt_yes_no "Сгенерировать аварийный Self-Signed SSL для $sd_ssl (будет заменён при продлении)?" "y"; then
+                            gen_emergency_selfsigned "$sd_ssl"
+                            ok "Аварийный Self-Signed SSL для $sd_ssl создан."
+                        else
+                            die "Отменено из-за отсутствия SSL для $sd_ssl."
+                        fi
+                    fi
+                fi
+            else
+                local acme_bin="/root/.acme.sh/acme.sh"
+                if is_valid_real_cert "/etc/ssl/acme/$sd_ssl/fullchain.pem" "/etc/ssl/acme/$sd_ssl/privkey.pem"; then
+                    ok "Сертификат acme.sh для $sd_ssl уже существует и валиден."
+                elif [ -x "$acme_bin" ] && "$acme_bin" --issue --dns dns_cf -d "$sd_ssl" --server letsencrypt --force; then
+                    mkdir -p "/etc/ssl/acme/$sd_ssl"
+                    chmod 755 "/etc/ssl/acme/$sd_ssl"
+                    "$acme_bin" --install-cert -d "$sd_ssl" \
+                        --key-file "/etc/ssl/acme/$sd_ssl/privkey.pem" \
+                        --fullchain-file "/etc/ssl/acme/$sd_ssl/fullchain.pem" \
+                        --reloadcmd "/etc/ssl/acme/nginx-reload.sh"
+                    ok "Сертификат acme.sh для $sd_ssl получен."
+                else
+                    warn "Не удалось выпустить SSL через acme.sh для $sd_ssl."
+                    if prompt_yes_no "Сгенерировать аварийный Self-Signed SSL для $sd_ssl?" "y"; then
+                        gen_emergency_selfsigned "$sd_ssl"
+                        ok "Аварийный Self-Signed SSL для $sd_ssl создан."
+                    else
+                        die "Отменено из-за отсутствия SSL для $sd_ssl."
+                    fi
+                fi
+            fi
+            chmod 755 /etc/letsencrypt /etc/letsencrypt/live /etc/letsencrypt/archive /etc/ssl/acme /etc/ssl/emergency 2>/dev/null || true
+            find -L /etc/letsencrypt/live/ /etc/ssl/acme/ /etc/ssl/emergency/ -maxdepth 2 -type f ! -name 'privkey*.pem' -exec chmod 644 {} + 2>/dev/null || true
+            find -L /etc/letsencrypt/live/ /etc/ssl/acme/ /etc/ssl/emergency/ -maxdepth 2 -type f -name 'privkey*.pem' -exec chmod 600 {} + 2>/dev/null || true
+        done
+    fi
+
+    # Генерация ML-KEM-768 при создании нового xHTTP инбаунда
+    local addon_xhttp_dec="none" addon_xhttp_enc="none"
+    if [ "${#NEW_XHTTP_ITEMS[@]}" -gt 0 ] && [ "$addon_need_db" -eq 1 ]; then
+        log "Генерация постквантового ключа ML-KEM-768 ($xray_bin vlessenc)..."
+        local vl_out vl_pair
+        if vl_out=$("$xray_bin" vlessenc 2>&1); then
+            vl_pair=$(VL_OUT="$vl_out" python3 - << 'EOF_VLESSENC'
+import os, re
+txt = os.environ.get("VL_OUT", "")
+blocks = re.split(r"(?=Authentication:\s*)", txt)
+ml_blocks = [b for b in blocks if re.search(r"Authentication:\s*ML-KEM-768", b, re.I)]
+chosen = ""
+for b in ml_blocks:
+    if ".native." in b:
+        chosen = b
+        break
+if not chosen and ml_blocks:
+    chosen = ml_blocks[0]
+if chosen:
+    dec_m = re.search(r'"decryption"\s*:\s*"(mlkem768[^"]+)"', chosen)
+    enc_m = re.search(r'"encryption"\s*:\s*"(mlkem768[^"]+)"', chosen)
+    print(f"{dec_m.group(1) if dec_m else ''}|{enc_m.group(1) if enc_m else ''}")
+else:
+    print("|")
+EOF_VLESSENC
+            )
+            addon_xhttp_dec="${vl_pair%%|*}"
+            addon_xhttp_enc="${vl_pair#*|}"
+        fi
+        if [[ ! "$addon_xhttp_dec" =~ ^mlkem768 ]] || [ -z "$addon_xhttp_enc" ]; then
+            warn "Не удалось сгенерировать ML-KEM-768 через vlessenc!"
+            prompt_yes_no "Продолжить добавление xHTTP БЕЗ ML-KEM-768 (decryption=none)?" "n" || die "Добавление xHTTP отменено."
+            addon_xhttp_dec="none"
+            addon_xhttp_enc="none"
+        else
+            ok "Ключ ML-KEM-768 для нового xHTTP сгенерирован."
+        fi
+    fi
+
+    # 1) Обновление БД 3X-UI (только для новых инбаундов с db_mode=create)
+    if [ "$addon_need_db" -eq 1 ]; then
+        log "Остановка x-ui и точечное добавление инбаунда(ов) в $db_p..."
+        systemctl stop x-ui 2>/dev/null || true
+        local _aw=0
+        while [ "$_aw" -lt 15 ]; do
+            pgrep -x x-ui >/dev/null 2>&1 || break
+            sleep 1
+            _aw=$((_aw + 1))
+        done
+
+        local steal_ser classic_ser xhttp_ser
+        steal_ser=$(IFS=';'; echo "${NEW_STEAL_ITEMS[*]:-}")
+        classic_ser=$(IFS=';'; echo "${NEW_CLASSIC_ITEMS[*]:-}")
+        xhttp_ser=$(IFS=';'; echo "${NEW_XHTTP_ITEMS[*]:-}")
+
+        DB_PATH="$db_p" NODE_DOMAIN="$NODE_DOMAIN" PRIMARY_DOMAIN="$PRIMARY_DOMAIN" \
+        STEAL_SER="$steal_ser" CLASSIC_SER="$classic_ser" XHTTP_SER="$xhttp_ser" \
+        VLESS_DEC="$addon_xhttp_dec" VLESS_ENC="$addon_xhttp_enc" ATTACH_ALL="$attach_all_clients" \
+        python3 - << 'EOF_ADDON_APPLY_DB'
+# -*- coding: utf-8 -*-
+import base64, json, os, secrets, sqlite3, time, uuid
+
+P = 2**255 - 19
+A24 = 121665
+
+def x25519(k, u=9):
+    x1, x2, z2, x3, z3 = u, 1, 0, u, 1
+    for i in range(254, -1, -1):
+        bit = (k >> i) & 1
+        if bit: x2, x3 = x3, x2; z2, z3 = z3, z2
+        A = (x2 + z2) % P; AA = (A * A) % P; B = (x2 - z2) % P; BB = (B * B) % P
+        E = (AA - BB) % P; C = (x3 + z3) % P; D = (x3 - z3) % P
+        DA = (D * A) % P; CB = (C * B) % P
+        x3 = pow(DA + CB, 2, P); z3 = (x1 * pow(DA - CB, 2, P)) % P
+        x2 = (AA * BB) % P; z2 = (E * (AA + A24 * E)) % P
+        if bit: x2, x3 = x3, x2; z2, z3 = z3, z2
+    return (x2 * pow(z2, P - 2, P)) % P
+
+def gen_reality_kp():
+    raw_b = bytearray(os.urandom(32))
+    raw_b[0] &= 248; raw_b[31] &= 127; raw_b[31] |= 64
+    pub = x25519(int.from_bytes(raw_b, "little"), 9).to_bytes(32, "little")
+    return base64.urlsafe_b64encode(bytes(raw_b)).decode().rstrip("="), base64.urlsafe_b64encode(pub).decode().rstrip("=")
+
+db_p = os.environ["DB_PATH"]
+conn = sqlite3.connect(db_p, timeout=60.0)
+cur = conn.cursor()
+cur.execute("PRAGMA busy_timeout = 60000")
+cur.execute("PRAGMA journal_mode = WAL")
+cur.execute("PRAGMA synchronous = NORMAL")
+
+uid_row = cur.execute("SELECT id FROM users LIMIT 1").fetchone()
+uid = uid_row[0] if uid_row else 1
+pg_row = cur.execute("SELECT value FROM settings WHERE key='panelGuid' LIMIT 1").fetchone()
+panel_guid = str(pg_row[0]).strip() if pg_row and pg_row[0] else ""
+node_domain = os.environ["NODE_DOMAIN"]
+attach_all = os.environ.get("ATTACH_ALL", "0") == "1"
+now_ms = int(time.time() * 1000)
+
+tables = {r[0] for r in cur.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+ib_cols = {r[1] for r in cur.execute("PRAGMA table_info(inbounds)").fetchall()}
+cl_cols = {r[1] for r in cur.execute("PRAGMA table_info(clients)").fetchall()} if "clients" in tables else set()
+h_cols = {r[1] for r in cur.execute("PRAGMA table_info(hosts)").fetchall()} if "hosts" in tables else set()
+ci_cols = {r[1] for r in cur.execute("PRAGMA table_info(client_inbounds)").fetchall()} if "client_inbounds" in tables else set()
+ct_cols = {r[1] for r in cur.execute("PRAGMA table_info(client_traffics)").fetchall()} if "client_traffics" in tables else set()
+
+enable_agh = os.path.exists("/opt/AdGuardHome/AdGuardHome.yaml")
+sniff_json = json.dumps(
+    {"enabled": True, "destOverride": ["http", "tls", "quic"], "routeOnly": True}
+    if enable_agh
+    else {"enabled": True, "destOverride": ["http", "tls", "quic", "fakedns"]}
+)
+
+def pick_clients_for_inbound(flow_val):
+    out_json = []
+    out_links = []
+    if "clients" not in tables:
+        return out_json, out_links
+    opt = [c for c in ("enable", "expiry_time", "total_gb", "reset", "limit_ip", "tg_id", "comment", "security") if c in cl_cols]
+    sel = "id, email, uuid, password, auth, sub_id" + ((", " + ", ".join(opt)) if opt else "")
+    if attach_all:
+        rows = cur.execute(f"SELECT {sel} FROM clients WHERE enable = 1 AND uuid IS NOT NULL AND uuid != '' AND LOWER(email) != 'awg-v3-client' ORDER BY id ASC").fetchall()
+    else:
+        rows = cur.execute(f"SELECT {sel} FROM clients WHERE LOWER(email) = 'test' LIMIT 1").fetchall()
+        if not rows:
+            t_pwd = secrets.token_hex(8)
+            t_uid = str(uuid.uuid4())
+            t_sub = f"sub_{secrets.token_hex(10)}"
+            t_map = {
+                "email": "Test", "sub_id": t_sub, "uuid": t_uid, "password": t_pwd, "auth": t_pwd,
+                "flow": "xtls-rprx-vision", "security": "auto", "reverse": "",
+                "wg_private_key": "", "wg_public_key": "", "wg_allowed_ips": "", "wg_pre_shared_key": "",
+                "wg_keep_alive": 25, "wg_forwarded_ports": "", "secret": "", "ad_tag": "",
+                "limit_ip": 0, "limit_hwid": 0, "total_gb": 0, "expiry_time": 0, "enable": 1,
+                "tg_id": 0, "group_name": "", "comment": "", "reset": 0, "reset_day": 0, "reset_max": 0,
+                "traffic_reset": "never", "traffic_reset_day": 1, "created_at": now_ms, "updated_at": now_ms, "sync_orphaned_at": 0,
+            }
+            flt = {k: v for k, v in t_map.items() if k in cl_cols}
+            ks = list(flt.keys())
+            cur.execute(f"INSERT INTO clients ({','.join(f'\"{k}\"' for k in ks)}) VALUES ({','.join(['?'] * len(ks))})", [flt[k] for k in ks])
+            rows = cur.execute(f"SELECT {sel} FROM clients WHERE id = ?", (cur.lastrowid,)).fetchall()
+    for r in rows:
+        cid, em, cuuid, cpwd, cauth, csub = r[:6]
+        ex = dict(zip(opt, r[6:]))
+        csub = str(csub or "").strip() or f"sub_{secrets.token_hex(10)}"
+        entry = {
+            "id": str(cuuid), "email": str(em), "subId": csub, "flow": flow_val,
+            "enable": bool(ex["enable"]) if "enable" in ex and ex["enable"] is not None else True,
+            "expiryTime": int(ex.get("expiry_time") or 0), "totalGB": int(ex.get("total_gb") or 0),
+            "reset": int(ex.get("reset") or 0), "limitIp": int(ex.get("limit_ip") or 0),
+            "tgId": int(ex.get("tg_id") or 0), "comment": str(ex.get("comment") or ""),
+            "security": str(ex.get("security") or "auto"),
+        }
+        if cpwd: entry["password"] = cpwd
+        if cauth: entry["auth"] = cauth
+        out_json.append(entry)
+        out_links.append((cid, em, flow_val, int(ex.get("expiry_time") or 0), int(ex.get("total_gb") or 0), int(ex.get("reset") or 0)))
+    return out_json, out_links
+
+def alloc_unique_tag(base_tag):
+    cand = base_tag
+    n = 2
+    while cur.execute("SELECT 1 FROM inbounds WHERE tag = ? LIMIT 1", (cand,)).fetchone() is not None:
+        cand = f"{base_tag}-{n}"
+        n += 1
+    return cand
+
+def insert_inbound_and_links(port, tag, remark, s_obj, st_obj, links, host_addr, host_sec, host_sni, host_path, host_alpn, sort_o):
+    ins = {
+        "user_id": uid, "up": 0, "down": 0, "total": 0, "remark": remark, "enable": 1, "expiry_time": 0,
+        "listen": "127.0.0.1", "port": port, "protocol": "vless",
+        "settings": json.dumps(s_obj, ensure_ascii=False), "stream_settings": json.dumps(st_obj, ensure_ascii=False),
+        "tag": tag, "sniffing": sniff_json, "share_addr_strategy": "node", "share_addr": "",
+        "exclude_from_sub": 0, "disable_flow": 0,
+    }
+    if panel_guid and "origin_node_guid" in ib_cols:
+        ins["origin_node_guid"] = panel_guid
+    flt = {k: v for k, v in ins.items() if k in ib_cols}
+    ks = list(flt.keys())
+    cur.execute(f"INSERT INTO inbounds ({','.join(ks)}) VALUES ({','.join(['?'] * len(ks))})", [flt[k] for k in ks])
+    ib_id = cur.lastrowid
+
+    if "client_inbounds" in tables:
+        for cid, em, fv, exp_t, tot_gb, rst in links:
+            ci_d = {"client_id": cid, "inbound_id": ib_id, "flow_override": fv, "created_at": now_ms}
+            if "incarnation" in ci_cols:
+                ci_d["incarnation"] = secrets.token_hex(16)
+            ci_f = {k: v for k, v in ci_d.items() if k in ci_cols}
+            ci_k = list(ci_f.keys())
+            cur.execute(f"INSERT OR IGNORE INTO client_inbounds ({','.join(ci_k)}) VALUES ({','.join(['?'] * len(ci_k))})", [ci_f[k] for k in ci_k])
+            if "client_traffics" in tables and ct_cols:
+                if cur.execute("SELECT 1 FROM client_traffics WHERE LOWER(email) = LOWER(?) LIMIT 1", (em,)).fetchone() is None:
+                    ct_d = {"inbound_id": ib_id, "enable": 1, "email": em, "up": 0, "down": 0, "expiry_time": exp_t, "total": tot_gb, "reset": rst}
+                    ct_f = {k: v for k, v in ct_d.items() if k in ct_cols}
+                    ct_k = list(ct_f.keys())
+                    cur.execute(f"INSERT OR IGNORE INTO client_traffics ({','.join(ct_k)}) VALUES ({','.join(['?'] * len(ct_k))})", [ct_f[k] for k in ct_k])
+
+    if "hosts" in tables and h_cols:
+        gid = str(uuid.uuid4())
+        h_d = {
+            "group_id": gid, "groupId": gid, "inbound_id": ib_id, "inboundId": ib_id,
+            "sort_order": sort_o, "sortOrder": sort_o, "remark": remark, "address": host_addr,
+            "port": 443, "security": host_sec, "sni": host_sni, "host_header": "", "hostHeader": "",
+            "path": host_path, "alpn": json.dumps(host_alpn), "fingerprint": "firefox",
+            "allow_insecure": 0, "allowInsecure": 0, "is_disabled": 0, "isDisabled": 0,
+            "is_hidden": 0, "isHidden": 0, "tags": "[]", "ech_config_list": "", "mux_params": "",
+            "sockopt_params": "", "final_mask": "", "exclude_from_sub_types": "[]",
+            "pinned_peer_cert_sha256": "[]", "node_guids": "[]", "random_count": 1,
+        }
+        hf = {k: v for k, v in h_d.items() if k in h_cols}
+        hk = list(hf.keys())
+        cur.execute(f"INSERT INTO hosts ({','.join(hk)}) VALUES ({','.join(['?'] * len(hk))})", [hf[k] for k in hk])
+
+for item in [x for x in os.environ.get("STEAL_SER", "").split(";") if x]:
+    p_s, doms_csv, mode_s = item.split("|", 2)
+    if mode_s != "create":
+        continue
+    p_i = int(p_s)
+    doms = [d.strip() for d in doms_csv.split(",") if d.strip()]
+    prim_sni = doms[0]
+    r_priv, r_pub = gen_reality_kp()
+    sids = [secrets.token_hex(8) for _ in range(6)]
+    c_json, c_links = pick_clients_for_inbound("xtls-rprx-vision")
+    tag = alloc_unique_tag("in-steal-reality" if p_i == 45443 else f"in-steal-reality-{p_i}")
+    rem = f"REALITY Steal-OneSelf ({prim_sni})"
+    s_obj = {"clients": c_json, "decryption": "none", "encryption": "none"}
+    st_obj = {
+        "network": "tcp", "security": "reality",
+        "tcpSettings": {"acceptProxyProtocol": True, "header": {"type": "none"}},
+        "realitySettings": {
+            "show": False, "xver": 1, "target": "127.0.0.1:9443", "dest": "127.0.0.1:9443",
+            "serverNames": doms, "privateKey": r_priv, "minClientVer": "0.0.0",
+            "maxClientVer": "", "maxTimediff": 0, "shortIds": sids, "mldsa65Seed": "",
+            "settings": {"publicKey": r_pub, "fingerprint": "firefox", "serverName": prim_sni, "shortId": sids[0], "spiderX": "/", "mldsa65Verify": ""},
+            "spiderX": "/"
+        },
+        "externalProxy": [{"dest": prim_sni, "port": 443, "forceTls": "same", "sni": prim_sni, "remark": rem}]
+    }
+    insert_inbound_and_links(p_i, tag, rem, s_obj, st_obj, c_links, prim_sni, "same", prim_sni, "", [], 1)
+
+for item in [x for x in os.environ.get("CLASSIC_SER", "").split(";") if x]:
+    p_s, snis_csv, mode_s = item.split("|", 2)
+    if mode_s != "create":
+        continue
+    p_i = int(p_s)
+    snis = [s.strip() for s in snis_csv.split(",") if s.strip()]
+    prim_sni = snis[0]
+    r_priv, r_pub = gen_reality_kp()
+    sids = [secrets.token_hex(8) for _ in range(6)]
+    c_json, c_links = pick_clients_for_inbound("xtls-rprx-vision")
+    tag = alloc_unique_tag("in-classic-reality" if p_i == 46443 else f"in-classic-reality-{p_i}")
+    rem = f"REALITY Classic ({prim_sni})"
+    s_obj = {"clients": c_json, "decryption": "none", "encryption": "none"}
+    st_obj = {
+        "network": "tcp", "security": "reality",
+        "tcpSettings": {"acceptProxyProtocol": True, "header": {"type": "none"}},
+        "realitySettings": {
+            "show": False, "xver": 0, "target": f"{prim_sni}:443", "dest": f"{prim_sni}:443",
+            "serverNames": snis, "privateKey": r_priv, "minClientVer": "0.0.0",
+            "maxClientVer": "", "maxTimediff": 0, "shortIds": sids, "mldsa65Seed": "",
+            "settings": {"publicKey": r_pub, "fingerprint": "firefox", "serverName": prim_sni, "shortId": sids[0], "spiderX": "/", "mldsa65Verify": ""},
+            "spiderX": "/"
+        },
+        "externalProxy": [{"dest": node_domain, "port": 443, "forceTls": "same", "sni": prim_sni, "remark": rem}]
+    }
+    insert_inbound_and_links(p_i, tag, rem, s_obj, st_obj, c_links, node_domain, "same", prim_sni, "", [], 1)
+
+v_dec = os.environ.get("VLESS_DEC", "none").strip() or "none"
+v_enc = os.environ.get("VLESS_ENC", "none").strip() or "none"
+for item in [x for x in os.environ.get("XHTTP_SER", "").split(";") if x]:
+    p_s, xpath, mode_s = item.split("|", 2)
+    if mode_s != "create":
+        continue
+    p_i = int(p_s)
+    f_val = "xtls-rprx-vision" if v_dec.startswith("mlkem768") else ""
+    c_json, c_links = pick_clients_for_inbound(f_val)
+    tag = alloc_unique_tag("in-xhttp-stream" if p_i == 50443 else f"in-xhttp-stream-{p_i}")
+    rem = f"VLESS xHTTP ({node_domain})"
+    s_obj = {"clients": c_json, "decryption": v_dec, "encryption": v_enc}
+    st_obj = {
+        "network": "xhttp",
+        "xhttpSettings": {
+            "path": xpath, "host": node_domain, "mode": "stream-one", "noSSEHeader": True,
+            "xPaddingBytes": "120-1120", "xPaddingObfsMode": True,
+            "xPaddingPlacement": "header", "xPaddingHeader": "X-Amz-Meta-Trace", "xPaddingMethod": "tokenish",
+            "xPaddingKey": "X-Amz-Meta-Trace",
+            "xmux": {"maxConcurrency": "0", "maxConnections": "2-3", "cMaxReuseTimes": "150-300", "hMaxRequestTimes": "300-500", "hMaxReusableSecs": "900-1800", "hKeepAlivePeriod": 3000},
+            "enableXmux": True
+        },
+        "security": "none",
+        "sockopt": {"trustedXForwardedFor": ["X-Forwarded-For"]},
+        "externalProxy": [{"dest": node_domain, "port": 443, "forceTls": "tls", "sni": node_domain, "fingerprint": "firefox", "alpn": ["h2"], "remark": rem}]
+    }
+    insert_inbound_and_links(p_i, tag, rem, s_obj, st_obj, c_links, node_domain, "tls", node_domain, xpath, ["h2"], 2)
+
+if "client_inbounds" in tables and "incarnation" in ci_cols:
+    cur.execute("UPDATE client_inbounds SET incarnation = lower(hex(randomblob(16))) WHERE incarnation IS NULL OR incarnation = ''")
+
+conn.commit()
+try:
+    cur.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+except Exception:
+    pass
+conn.close()
+EOF_ADDON_APPLY_DB
+
+        chmod 0600 "$db_p" "${db_p}-wal" "${db_p}-shm" 2>/dev/null || true
+    fi
+
+    # 2) Точечное обновление /etc/nginx/stream.d/00-stream.conf и /etc/nginx/conf.d/02-steal-fallback.conf
+    if [ "${#NEW_STEAL_ITEMS[@]}" -gt 0 ] || [ "${#NEW_CLASSIC_ITEMS[@]}" -gt 0 ]; then
+        local stream_pairs=""
+        local itm p_i d_csv d_m sni_x
+        for itm in "${NEW_STEAL_ITEMS[@]:-}" "${NEW_CLASSIC_ITEMS[@]:-}"; do
+            [ -n "$itm" ] || continue
+            IFS='|' read -r p_i d_csv d_m <<< "$itm"
+            IFS=',' read -r -a _s_arr <<< "$d_csv"
+            for sni_x in "${_s_arr[@]}"; do
+                [ -n "$sni_x" ] && stream_pairs="${stream_pairs}${sni_x}:${p_i};"
+            done
+        done
+
+        STREAM_PAIRS="$stream_pairs" NET_TOPOLOGY="$NET_TOPOLOGY" python3 - << 'EOF_ADDON_PATCH_STREAM'
+import os, re
+
+sp_path = "/etc/nginx/stream.d/00-stream.conf"
+with open(sp_path, "r", encoding="utf-8") as f:
+    txt = f.read()
+
+pairs = []
+for it in [x for x in os.environ.get("STREAM_PAIRS", "").split(";") if x]:
+    sni, port = it.split(":", 1)
+    pairs.append((sni.strip().lower(), port.strip()))
+
+map_name = r"\$sni_gate_vpn" if "sni_gate_vpn" in txt else r"\$sni_gate"
+m_map = re.search(rf"(map\s+\$ssl_preread_server_name\s+{map_name}\s*\{{[\s\S]*?)(\n\s*default\s+[^;]+;\s*\}})", txt)
+if not m_map:
+    raise RuntimeError("Не найден блок map $ssl_preread_server_name в 00-stream.conf")
+
+map_head = m_map.group(1)
+add_map = ""
+needed_ports = []
+for sni, port in pairs:
+    if not re.search(rf"^\s*{re.escape(sni)}\s+", map_head, re.M):
+        add_map += f"        {sni}     reality_backend_{port};\n"
+    if port not in needed_ports:
+        needed_ports.append(port)
+
+if add_map:
+    txt = txt[:m_map.start(2)] + "\n" + add_map.rstrip("\n") + txt[m_map.start(2):]
+
+add_up = ""
+for port in needed_ports:
+    if not re.search(rf"upstream\s+reality_backend_{re.escape(port)}\s*\{{", txt):
+        add_up += f"\n    upstream reality_backend_{port} {{\n        server 127.0.0.1:{port} max_fails=0;\n    }}\n"
+
+if add_up:
+    m_srv = re.search(r"(^\s*server\s*\{\s*listen\s+(?:\d+\.\d+\.\d+\.\d+:)?443\b)", txt, re.M)
+    if not m_srv:
+        raise RuntimeError("Не найден server { listen ... 443 } в 00-stream.conf")
+    txt = txt[:m_srv.start(1)] + add_up + "\n" + txt[m_srv.start(1):]
+
+tmp = sp_path + ".tmp"
+with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644), "w", encoding="utf-8") as fw:
+    fw.write(txt)
+os.replace(tmp, sp_path)
+EOF_ADDON_PATCH_STREAM
+
+        # Добавление уникальных заглушек и server{} блоков в 02-steal-fallback.conf для новых Steal-доменов
+        if [ "${#NEW_STEAL_DOMS[@]}" -gt 0 ]; then
+            local fb_conf="/etc/nginx/conf.d/02-steal-fallback.conf"
+            local _ssock="/dev/shm/nginx-http.sock"
+            [ "${NET_TOPOLOGY:-single}" = "dual_iso" ] && _ssock="/dev/shm/nginx-vpn.sock"
+            cp -a "$fb_conf" "${fb_conf}.tmp" 2>/dev/null || : > "${fb_conf}.tmp"
+            local s_dom s_cert_dir s_dom_esc
+            for s_dom in "${NEW_STEAL_DOMS[@]}"; do
+                generate_decoy_site "steal" "/var/www/steal/${s_dom}" "$s_dom" "$NGINX_USER" 0
+                if grep -qE "server_name[[:space:]]+${s_dom//./\\.}[[:space:]]*;" "${fb_conf}.tmp" 2>/dev/null; then
+                    continue
+                fi
+                s_dom_esc="${s_dom//./\\.}"
+                s_cert_dir=$(get_ssl_cert_dir "$s_dom")
+                cat << EOF >> "${fb_conf}.tmp"
+server {
+    listen unix:${_ssock} ssl proxy_protocol;
+    listen 127.0.0.1:$REALITY_FALLBACK_PORT ssl proxy_protocol;
+    http2 on;
+    server_name $s_dom;
+    set \$sni_mismatch 0;
+    if (\$ssl_server_name !~* "^${s_dom_esc}\$") { set \$sni_mismatch 1; }
+    if (\$ssl_server_name = "") { set \$sni_mismatch 0; }
+    if (\$uri = /404.html) { set \$sni_mismatch 0; }
+    if (\$sni_mismatch = 1) { return 421; }
+    root $WEBROOT;
+
+    ssl_certificate ${s_cert_dir}/fullchain.pem;
+    ssl_certificate_key ${s_cert_dir}/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+${NGINX_PQ_CURVES_LINE}
+    ssl_session_tickets off;
+    ssl_session_cache shared:SSL_FALLBACK:1m;
+    ssl_session_timeout 4h;
+
+    add_header X-Frame-Options "DENY" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    add_header Permissions-Policy "geolocation=(), microphone=(), camera=()" always;
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none';" always;
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains; preload" always;
+
+    set \$do_drop 0;
+    if (\$badbot) { set \$do_drop 1; }
+    if (\$uri = /404.html) { set \$do_drop 0; }
+    if (\$do_drop = 1) { return 404; }
+    if (\$request_method !~ ^(GET|HEAD|POST)\$) { return 405; }
+    error_page 400 403 404 405 413 414 421 429 500 502 503 504 /404.html;
+
+    location = /robots.txt { root /var/www/steal/${s_dom}; access_log off; }
+    location ~ ^/(favicon\\.ico|favicon\\.svg)\$ { root /var/www/steal/${s_dom}; try_files /favicon.svg =404; access_log off; expires 30d; }
+    location = /assets/img/favicon.svg { root /var/www/steal/${s_dom}; try_files /favicon.svg =404; access_log off; expires 7d; }
+    location ~ ^/[a-z0-9_-]+\\.css\$ { root /var/www/steal/${s_dom}; expires 7d; access_log off; include /etc/nginx/snippets/hardened-headers.conf; add_header Cache-Control "public, max-age=604800, immutable" always; try_files \$uri =404; }
+    location /assets/ { return 404; }
+    location = / { default_type text/html; root /var/www/steal/${s_dom}; try_files /index.html =404; }
+    location / { return 404; }
+    location = /404.html { root $WEBROOT; internal; }
+    error_page 497 @drop_plain;
+    location @drop_plain { return 444; }
+}
+EOF
+            done
+            chmod 0644 "${fb_conf}.tmp"
+            mv -f "${fb_conf}.tmp" "$fb_conf"
+        fi
+    fi
+
+    # 3) Точечное добавление VLESS xHTTP в /etc/nginx/nginx.conf и /etc/nginx/conf.d/01-main.conf
+    if [ "${#NEW_XHTTP_ITEMS[@]}" -gt 0 ]; then
+        local x_itm xp_p xp_path xp_m
+        for x_itm in "${NEW_XHTTP_ITEMS[@]}"; do
+            IFS='|' read -r xp_p xp_path xp_m <<< "$x_itm"
+            TARGET_DOM="$NODE_DOMAIN"
+            [ "${NET_TOPOLOGY:-single}" != "dual_iso" ] && TARGET_DOM="$PRIMARY_DOMAIN"
+
+            XP_PORT="$xp_p" XP_PATH="$xp_path" TARGET_DOM="$TARGET_DOM" \
+            XH_KA="${NGINX_XHTTP_KEEPALIVE:-64}" XH_BUF="${NGINX_XHTTP_BUF:-64k}" \
+            XH_BUFS="${NGINX_XHTTP_BUFS:-8 64k}" XH_BUSY="${NGINX_XHTTP_BUSY:-128k}" \
+            XH_BODY="${NGINX_XHTTP_BODY_BUF:-512k}" python3 - << 'EOF_ADDON_PATCH_XHTTP_NGX'
+import os, re
+
+xp_port = os.environ["XP_PORT"]
+xp_path = os.environ["XP_PATH"]
+xp_base = xp_path.rstrip("/")
+t_dom = os.environ["TARGET_DOM"]
+
+ngx_path = "/etc/nginx/nginx.conf"
+with open(ngx_path, "r", encoding="utf-8") as f:
+    ntxt = f.read()
+
+m_up = re.search(rf"upstream\s+([A-Za-z0-9_]+)\s*\{{[^}}]*\b127\.0\.0\.1:{re.escape(xp_port)}\b", ntxt)
+if m_up:
+    up_name = m_up.group(1)
+else:
+    up_name = "xray_xhttp_stream" if not re.search(r"\bupstream\s+xray_xhttp_stream\b", ntxt) else f"xray_xhttp_stream_{xp_port}"
+    up_line = (
+        f"    upstream {up_name} {{ server 127.0.0.1:{xp_port}; "
+        f"keepalive {os.environ['XH_KA']}; keepalive_requests 100000; keepalive_timeout 300s; }}\n"
+    )
+    m_sub = re.search(r"(^\s*upstream\s+sub_backend\s*\{[^\n]*\}\s*\n)", ntxt, re.M)
+    if not m_sub:
+        raise RuntimeError("Не найден upstream sub_backend в nginx.conf")
+    ntxt = ntxt[:m_sub.end(1)] + up_line + ntxt[m_sub.end(1):]
+
+esc_base = xp_base.replace(".", r"\.")
+if xp_path.endswith("/"):
+    bb_rule = f"        ~^[01]:[01]:{esc_base}/ 0;\n"
+else:
+    bb_rule = f"        ~^[01]:[01]:{esc_base}(?:/|\\?|$) 0;\n"
+m_bb_blk = re.search(r'(map\s+"\$badbot_raw:\$is_scan_attempt:\$request_uri"\s+\$badbot\s*\{[\s\S]*?\})', ntxt)
+if not m_bb_blk:
+    raise RuntimeError("Не найден блок map $badbot в nginx.conf")
+if bb_rule.strip() not in m_bb_blk.group(1):
+    m_bb = re.search(r"(^\s*~\^\(\?:1:\[01\]\|0:1\):)", m_bb_blk.group(1), re.M)
+    if not m_bb:
+        raise RuntimeError("Не найден якорь в map $badbot в nginx.conf")
+    ins_pos = m_bb_blk.start(1) + m_bb.start(1)
+    ntxt = ntxt[:ins_pos] + bb_rule + ntxt[ins_pos:]
+
+ntmp = ngx_path + ".tmp"
+with os.fdopen(os.open(ntmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644), "w", encoding="utf-8") as fw:
+    fw.write(ntxt)
+os.replace(ntmp, ngx_path)
+
+m_path = "/etc/nginx/conf.d/01-main.conf"
+with open(m_path, "r", encoding="utf-8") as f:
+    mtxt = f.read()
+
+loc_block = f"""    location ^~ {xp_path} {{
+        if ($xhttp_allow = 0) {{ return 404; }}
+        gzip off;
+        proxy_http_version 2;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $ak_real_ip;
+        proxy_set_header X-Forwarded-For $ak_real_ip;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_request_buffering off;
+        proxy_buffering off;
+        proxy_buffer_size {os.environ['XH_BUF']};
+        proxy_buffers {os.environ['XH_BUFS']};
+        proxy_busy_buffers_size {os.environ['XH_BUSY']};
+        client_body_buffer_size {os.environ['XH_BODY']};
+        proxy_max_temp_file_size 0;
+        tcp_nodelay on;
+        tcp_nopush off;
+        proxy_socket_keepalive on;
+        client_body_timeout 1h;
+        send_timeout 1h;
+        proxy_read_timeout 1h;
+        proxy_send_timeout 1h;
+        client_max_body_size 0;
+        proxy_intercept_errors on;
+        error_page 400 403 404 405 421 429 500 502 503 504 =404 /404.html;
+        proxy_pass http://{up_name};
+    }}
+"""
+
+m_srv = None
+for m_open in re.finditer(r"^server\s*\{", mtxt, re.M):
+    depth = 0
+    i_ch = m_open.start()
+    while i_ch < len(mtxt):
+        ch = mtxt[i_ch]
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                blk = mtxt[m_open.start():i_ch + 1]
+                if re.search(r"listen\s+unix:/dev/shm/nginx-[^;]+;", blk) and re.search(rf"server_name\s+{re.escape(t_dom)}\s*;", blk):
+                    m_ins = re.search(r"(\n\s*location\s+\^~\s+/\.well-known/acme-challenge/)", blk)
+                    if m_ins:
+                        m_srv = (blk, m_open.start() + m_ins.start(1))
+                break
+        i_ch += 1
+    if m_srv is not None:
+        break
+if m_srv is None:
+    raise RuntimeError(f"Не найден HTTPS server-блок для {t_dom} в 01-main.conf")
+
+if not re.search(rf"location\s+(?:\^~|~)\s+{re.escape(xp_path)}\s*\{{", m_srv[0]):
+    mtxt = mtxt[:m_srv[1]] + "\n" + loc_block + mtxt[m_srv[1]:]
+    mtmp = m_path + ".tmp"
+    with os.fdopen(os.open(mtmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644), "w", encoding="utf-8") as fw:
+        fw.write(mtxt)
+    os.replace(mtmp, m_path)
+EOF_ADDON_PATCH_XHTTP_NGX
+        done
+    fi
+
+    # 4) Тест и горячая перезагрузка Nginx, а при изменении БД — перезапуск x-ui и xray -test
+    nginx -t || die "Ошибка конфигурации Nginx после добавления инбаунда!"
+    systemctl reload nginx
+    ok "Nginx проверен и перезагружен без разрыва активных соединений."
+
+    if [ "$addon_need_db" -eq 1 ]; then
+        local restart_ts
+        restart_ts=$(date +%s)
+        systemctl restart x-ui || die "Не удалось перезапустить службу x-ui."
+        local xui_ok=0
+        for _ in {1..15}; do
+            if systemctl is-active --quiet x-ui && [ -s /usr/local/x-ui/bin/config.json ]; then
+                local c_mt
+                c_mt=$(stat -c %Y /usr/local/x-ui/bin/config.json 2>/dev/null || echo "0")
+                if [ "$c_mt" -ge "$restart_ts" ]; then
+                    xui_ok=1
+                    break
+                fi
+            fi
+            sleep 1
+        done
+        [ "$xui_ok" -eq 1 ] || die "3X-UI не обновил /usr/local/x-ui/bin/config.json за 15с после перезапуска (проверьте journalctl -u x-ui)."
+        if [ -f /usr/local/x-ui/bin/config.json ]; then
+            XRAY_LOCATION_ASSET=/usr/local/x-ui/bin "$xray_bin" -test -config /usr/local/x-ui/bin/config.json >/dev/null 2>&1 || \
+                die "Ошибка валидации сгенерированного Xray-конфига (xray -test)."
+            ok "Ядро Xray перезапущено и прошло xray -test."
+        fi
+    fi
+
+    ROLLBACK_ACTIVE=0
+    rm -rf "${NGINX_PRE_BAK:-}" "${XUI_PRE_BAK:-}" 2>/dev/null || true
+
+    echo
+    echo -e "${GREEN}=====================================================================${NC}"
+    echo -e "${GREEN}  ADD-ON РЕЖИМ ВЫПОЛНЕН УСПЕШНО (Система, SSH, AWG, AGH не тронуты)  ${NC}"
+    echo -e "${GREEN}=====================================================================${NC}"
+    for itm in "${NEW_STEAL_ITEMS[@]:-}"; do
+        [ -n "$itm" ] || continue
+        IFS='|' read -r p_i d_csv d_m <<< "$itm"
+        echo -e "  ${WHITE}Steal-Oneself REALITY:${NC} ${GREEN}127.0.0.1:${p_i} | Домены: ${d_csv} (${d_m})${NC}"
+    done
+    for itm in "${NEW_CLASSIC_ITEMS[@]:-}"; do
+        [ -n "$itm" ] || continue
+        IFS='|' read -r p_i d_csv d_m <<< "$itm"
+        echo -e "  ${WHITE}Classic REALITY:${NC}       ${GREEN}127.0.0.1:${p_i} | SNI: ${d_csv} (${d_m})${NC}"
+    done
+    for itm in "${NEW_XHTTP_ITEMS[@]:-}"; do
+        [ -n "$itm" ] || continue
+        IFS='|' read -r p_i xp_p d_m <<< "$itm"
+        echo -e "  ${WHITE}VLESS xHTTP (ML-KEM):${NC}  ${GREEN}${NODE_DOMAIN}:443 -> 127.0.0.1:${p_i} (Путь: ${xp_p}, ${d_m})${NC}"
+    done
+    echo -e "${GREEN}=====================================================================${NC}"
+    return 0
+}
+
+XUI_ENV_LINE=$(python3 - << 'EOF_XUI_ENV_EARLY' 
 import os, re
 d = {"XUI_BIN_FOLDER": "/usr/local/x-ui/bin", "XUI_DB_FOLDER": "/etc/x-ui", "XUI_LOG_FOLDER": "/var/log/x-ui", "XUI_DB_TYPE": "sqlite"}
 p = "/etc/default/x-ui"
@@ -1704,10 +3152,10 @@ if os.path.isfile(p):
                 v = m.group(2).strip().strip('"').strip("'")
                 if v:
                     d[m.group(1)] = v
-print("\t".join([d["XUI_BIN_FOLDER"], d["XUI_DB_FOLDER"], d["XUI_LOG_FOLDER"], d["XUI_DB_TYPE"]]))
+print("|".join([d["XUI_BIN_FOLDER"], d["XUI_DB_FOLDER"], d["XUI_LOG_FOLDER"], d["XUI_DB_TYPE"]]))
 EOF_XUI_ENV_EARLY
 )
-IFS=$'\t' read -r XUI_BIN_DIR XUI_DB_DIR XUI_LOG_DIR XUI_DB_TYPE <<< "$XUI_ENV_LINE"
+IFS='|' read -r XUI_BIN_DIR XUI_DB_DIR XUI_LOG_DIR XUI_DB_TYPE <<< "$XUI_ENV_LINE"
 export XUI_BIN_DIR XUI_DB_DIR XUI_LOG_DIR XUI_DB_TYPE
 
 if [ "${XUI_DB_TYPE,,}" != "sqlite" ] && [ -n "${XUI_DB_TYPE:-}" ]; then
@@ -1724,15 +3172,26 @@ done
 
 INSTALL_MODE="1"
 if [ -n "$EXISTING_DB_PATH" ]; then
-    echo
-    echo -e "${YELLOW}=====================================================================${NC}"
-    echo -e "${YELLOW}${BOLD}  ОБНАРУЖЕНА ДЕЙСТВУЮЩАЯ БАЗА 3X-UI: ${CYAN}${EXISTING_DB_PATH}${NC}"
-    echo -e "${YELLOW}=====================================================================${NC}"
-    echo -e "  1) ${RED}Чистая установка (Clean Install)${NC} — Сброс базы, новые ключи и клиенты"
-    echo -e "  2) ${GREEN}${BOLD}Безопасное обновление (Safe Migration Mode)${NC} — Сохранение ВСЕХ клиентов,"
-    echo -e "     их UUID, ключей, паролей, статистики и хостов + Dual-Sync реконсиляция инбаундов"
-    prompt_choice "Выберите режим работы" "2" INSTALL_MODE "1" "2"
+    if [ "${ADDON_REQ_REALITY:-0}" -eq 1 ] || [ "${ADDON_REQ_XHTTP:-0}" -eq 1 ]; then
+        INSTALL_MODE="3"
+        ok "Активирован точечный режим ADD-ON (--add-reality=${ADDON_REQ_REALITY}, --add-xhttp=${ADDON_REQ_XHTTP})."
+    else
+        echo
+        echo -e "${YELLOW}=====================================================================${NC}"
+        echo -e "${YELLOW}${BOLD}  ОБНАРУЖЕНА ДЕЙСТВУЮЩАЯ БАЗА 3X-UI: ${CYAN}${EXISTING_DB_PATH}${NC}"
+        echo -e "${YELLOW}=====================================================================${NC}"
+        echo -e "  1) ${RED}Чистая установка (Clean Install)${NC} — Сброс базы, новые ключи и клиенты"
+        echo -e "  2) ${GREEN}${BOLD}Безопасное обновление (Safe Migration Mode)${NC} — Сохранение ВСЕХ клиентов,"
+        echo -e "     их UUID, ключей, паролей, статистики и хостов + Dual-Sync реконсиляция инбаундов"
+        echo -e "  3) ${CYAN}${BOLD}Точечное добавление REALITY / xHTTP (Add-On / Slave Mode)${NC} — добавить"
+        echo -e "     новый инбаунд + SSL/Nginx-обвязку, не трогая ОС, UFW, AWG, AGH и настройки панели"
+        prompt_choice "Выберите режим работы" "2" INSTALL_MODE "1" "2" "3"
+    fi
+elif [ "${ADDON_REQ_REALITY:-0}" -eq 1 ] || [ "${ADDON_REQ_XHTTP:-0}" -eq 1 ]; then
+    die "Флаги --add-reality / --add-xhttp применимы только к уже развёрнутому серверу (база x-ui.db не найдена)."
+fi
 
+if [ -n "$EXISTING_DB_PATH" ]; then
     if [ "$INSTALL_MODE" = "2" ]; then
         ok "Активирован режим БЕЗОПАСНОГО ОБНОВЛЕНИЯ (Safe Migration Mode)!"
         log "Создание консистентного резервного бэкапа перед миграцией (stop -> wal_checkpoint TRUNCATE)..."
@@ -1781,7 +3240,7 @@ if [ -n "$EXISTING_DB_PATH" ]; then
             systemctl start x-ui 2>/dev/null || true
         fi
         ok "Резервная копия создана: $BACKUP_TAR"
-    else
+    elif [ "$INSTALL_MODE" = "1" ]; then
         EXISTING_DB_PATH=""
         export EXISTING_DB_PATH
         PRIMARY_DOMAIN=""
@@ -1798,6 +3257,11 @@ if [ -n "$EXISTING_DB_PATH" ]; then
         SUB_PATH=""
         warn "Выбрана ЧИСТАЯ УСТАНОВКА. Прежние клиенты, ключи и унаследованные переменные config.env сброшены!"
     fi
+fi
+
+if [ "$INSTALL_MODE" = "3" ]; then
+    run_addon_inbound_mode
+    exit 0
 fi
 
 DETECTED_COUNTRY=$(curl -s4 --connect-timeout 3 https://ipinfo.io/country 2>/dev/null || echo "")
@@ -1908,9 +3372,10 @@ setup_disk_swapfile() {
 
     root_fstype=$(findmnt -n -o FSTYPE / 2>/dev/null || df -PT / 2>/dev/null | awk 'NR==2{print $2}' || echo "ext4")
     dd_needed=0
+    btrfs_mkswap_ok=0
     if [ "$root_fstype" = "btrfs" ]; then
         if command -v btrfs >/dev/null 2>&1 && btrfs filesystem mkswapfile --size "${swap_mb}m" /swapfile.tmp >/dev/null 2>&1; then
-            :
+            btrfs_mkswap_ok=1
         else
             truncate -s 0 /swapfile.tmp
             chattr +C /swapfile.tmp 2>/dev/null || true
@@ -1924,7 +3389,7 @@ setup_disk_swapfile() {
     fi
 
     chmod 0600 /swapfile.tmp
-    if [ "$root_fstype" != "btrfs" ] || ! mkswap /swapfile.tmp >/dev/null 2>&1; then
+    if [ "$btrfs_mkswap_ok" -eq 0 ]; then
         mkswap /swapfile.tmp >/dev/null
     fi
     mv -f /swapfile.tmp /swapfile
@@ -2784,7 +4249,7 @@ if [ "$ENABLE_STEAL" -eq 1 ]; then
         added_count_for_port=0
         port_doms_str=""
         while true; do
-            _def_steal_base="${PRIMARY_DOMAIN}"
+            _def_steal_base="${PRIMARY_DOMAIN#www.}"
             [ "${NET_TOPOLOGY:-single}" = "dual_iso" ] && _def_steal_base="${NODE_DOMAIN#www.}"
             local_def="${DETECTED_STEAL_DOM:-cdn.${_def_steal_base}}"
             if [ "$added_count_for_port" -gt 0 ]; then
@@ -3276,11 +4741,11 @@ prompt_choice "Ваш выбор" "1" SSL_ENGINE_CHOICE "1" "2"
 if [ "$SSL_ENGINE_CHOICE" = "2" ]; then
     prompt_choice "Вариант аутентификации Cloudflare (1-Token, 2-Global Key)" "1" CF_AUTH_METHOD "1" "2"
     if [ "$CF_AUTH_METHOD" = "1" ]; then
-        read -rp "Cloudflare API Token: " CF_Token
+        read -rsp "Cloudflare API Token: " CF_Token; echo
         export CF_Token
     else
         read -rp "Cloudflare Email: " CF_Email
-        read -rp "Cloudflare Global Key: " CF_Key
+        read -rsp "Cloudflare Global Key: " CF_Key; echo
         export CF_Email CF_Key
     fi
 fi
@@ -3400,10 +4865,8 @@ net.ipv4.tcp_keepalive_intvl = 30
 net.ipv4.tcp_keepalive_probes = 5
 net.ipv4.tcp_tw_reuse = 1
 net.ipv4.tcp_slow_start_after_idle = 0
-net.core.rmem_default = 131072
-net.core.wmem_default = 131072
-net.ipv4.udp_rmem_min = 8192
-net.ipv4.udp_wmem_min = 8192
+net.ipv4.udp_rmem_min = 65536
+net.ipv4.udp_wmem_min = 65536
 fs.file-max = 524288
 net.ipv4.tcp_fastopen = 3
 net.netfilter.nf_conntrack_udp_timeout = 30
@@ -3421,8 +4884,12 @@ EOF_BBR_SYSCTL
         printf 'net.core.somaxconn = %s\n' "${SYSCTL_SOMAXCONN:-65535}"
         printf 'net.ipv4.tcp_max_syn_backlog = %s\n' "${SYSCTL_SOMAXCONN:-65535}"
         printf 'net.ipv4.tcp_max_tw_buckets = %s\n' "${SYSCTL_TW_BUCKETS:-524288}"
+        _def_sock_buf=2097152
+        if [ "${TOTAL_RAM_MB:-1024}" -lt 750 ]; then _def_sock_buf=524288; fi
         printf 'net.core.rmem_max = %s\n' "${SYSCTL_RMEM_MAX:-67108864}"
         printf 'net.core.wmem_max = %s\n' "${SYSCTL_WMEM_MAX:-67108864}"
+        printf 'net.core.rmem_default = %s\n' "$_def_sock_buf"
+        printf 'net.core.wmem_default = %s\n' "$_def_sock_buf"
         printf 'net.ipv4.tcp_rmem = %s\n' "${SYSCTL_TCP_RMEM:-4096 87380 67108864}"
         printf 'net.ipv4.tcp_wmem = %s\n' "${SYSCTL_TCP_WMEM:-4096 65536 67108864}"
         printf 'net.core.rps_sock_flow_entries = %s\n' "${SYSCTL_RPS_ENTRIES:-32768}"
@@ -4269,50 +5736,7 @@ if [ "$SMOKE_RESPONSE" != "acme-smoke-test-payload-ok" ]; then
 fi
 ok "Pre-flight Loopback Smoke Test успешно пройден: Nginx отдает ACME токены."
 
-is_valid_real_cert() {
-    local cert_f="$1"
-    local key_f="$2"
-    [ -s "$cert_f" ] && [ -s "$key_f" ] || return 1
-    openssl x509 -in "$cert_f" -noout -checkend 604800 >/dev/null 2>&1 || return 1
-    local iss subj
-    iss=$(openssl x509 -in "$cert_f" -noout -issuer 2>/dev/null | sed 's/^issuer=//' || echo "")
-    subj=$(openssl x509 -in "$cert_f" -noout -subject 2>/dev/null | sed 's/^subject=//' || echo "")
-    [ -n "$iss" ] && [ "$iss" != "$subj" ] || return 1
-    local c_pub k_pub
-    c_pub=$(openssl x509 -in "$cert_f" -noout -pubkey 2>/dev/null | openssl md5 2>/dev/null || echo "c")
-    k_pub=$(openssl pkey -in "$key_f" -pubout 2>/dev/null | openssl md5 2>/dev/null || echo "k")
-    [ "$c_pub" = "$k_pub" ]
-}
-
-SSL_EMERGENCY_DIR="/etc/ssl/emergency"
-
-get_ssl_cert_dir() {
-    local dom="$1"
-    if [ -s "${SSL_BASE_DIR}/$dom/fullchain.pem" ] && [ -s "${SSL_BASE_DIR}/$dom/privkey.pem" ]; then
-        printf '%s' "${SSL_BASE_DIR}/$dom"
-    elif [ -s "${SSL_EMERGENCY_DIR}/$dom/fullchain.pem" ] && [ -s "${SSL_EMERGENCY_DIR}/$dom/privkey.pem" ]; then
-        printf '%s' "${SSL_EMERGENCY_DIR}/$dom"
-    else
-        printf '%s' "${SSL_BASE_DIR}/$dom"
-    fi
-}
-
-gen_emergency_selfsigned() {
-    local dom="$1"
-    local ed="${SSL_EMERGENCY_DIR}/$dom"
-    mkdir -p "$SSL_EMERGENCY_DIR" "$ed"
-    chmod 755 "$SSL_EMERGENCY_DIR" "$ed"
-    (
-        umask 077
-        openssl req -x509 -nodes -newkey rsa:2048 -days 365 \
-            -keyout "${ed}/privkey.pem" \
-            -out "${ed}/fullchain.pem" \
-            -subj "/CN=$dom" \
-            -addext "subjectAltName=DNS:$dom" >/dev/null 2>&1
-    )
-    chmod 644 "${ed}/fullchain.pem"
-    chmod 600 "${ed}/privkey.pem"
-}
+# SSL helpers initialized before Phase 0/Add-On Mode
 
 if [ "$SSL_ENGINE_CHOICE" = "1" ]; then
     log "Настройка Certbot через системный APT..."
@@ -5315,6 +6739,16 @@ if [ "${ENABLE_AGH:-0}" -eq 0 ]; then
     elif [ -s /tmp/resolv.conf.pre_geo_bak ] && { ! grep -qE '^\s*nameserver\s+127\.0\.0\.(1|53)\b' /tmp/resolv.conf.pre_geo_bak 2>/dev/null || systemctl is-active --quiet systemd-resolved 2>/dev/null; }; then
         restore_resolv_backup
         ok "Исходный /etc/resolv.conf восстановлен (AdGuard Home отключён)."
+    elif [ -e /etc/resolv.conf ] && grep -qE '^\s*nameserver\s+127\.0\.0\.(1|53)\b' /etc/resolv.conf 2>/dev/null; then
+        rm -f /etc/dhcp/dhclient-enter-hooks.d/nodnsupdate /etc/NetworkManager/conf.d/99-local-dns.conf /etc/systemd/resolved.conf.d/adguard-disable-stub.conf 2>/dev/null || true
+        systemctl unmask systemd-resolved 2>/dev/null || true
+        if [ "${GEO_PROFILE:-2}" = "1" ]; then
+            printf 'nameserver 77.88.8.8\nnameserver 77.88.8.1\nnameserver 8.8.8.8\n' > /etc/resolv.conf.tmp
+        else
+            printf 'nameserver 1.1.1.1\nnameserver 8.8.8.8\nnameserver 9.9.9.9\n' > /etc/resolv.conf.tmp
+        fi
+        write_resolv_conf_safe /etc/resolv.conf.tmp || warn "Не удалось переключить /etc/resolv.conf с 127.0.0.1."
+        warn "AdGuard Home отключён: /etc/resolv.conf переведён на внешние DNS во избежание потери резолвинга."
     fi
 fi
 
@@ -5363,69 +6797,17 @@ def mk_svg(lbl: str) -> str:
 </svg>
 """
 
-for p, lbl in (("/var/www/html/assets/img/favicon.svg", "main"), ("/var/www/steal/favicon.svg", "steal"), ("/var/www/node/favicon.svg", "node")):
+for p, lbl in (("/var/www/html/assets/img/favicon.svg", "main"),):
     os.makedirs(os.path.dirname(p), exist_ok=True)
     with open(p + ".tmp", "w", encoding="utf-8") as f:
         f.write(mk_svg(lbl))
     os.chmod(p + ".tmp", 0o644)
     os.replace(p + ".tmp", p)
 EOF_FAV_GEN
-mkdir -p /var/www/node && chmod 755 /var/www/node
-cat << 'EOF_NODE_CSS' > /var/www/node/node.css.tmp
-:root { color-scheme: dark; }
-* { box-sizing: border-box; margin: 0; padding: 0; }
-body { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; background: #0b0f14; color: #d0d7de; font-family: system-ui, -apple-system, sans-serif; text-align: center; padding: 24px; }
-main { max-width: 580px; background: #131922; border: 1px solid #263040; border-radius: 16px; padding: 36px 28px; }
-h1 { font-size: 21px; font-weight: 600; color: #f0f6fc; margin-bottom: 10px; }
-p { font-size: 14px; color: #8b949e; line-height: 1.5; }
-.tag { display: inline-block; margin-top: 18px; padding: 4px 12px; font-size: 12px; border-radius: 999px; background: rgba(56,139,253,0.14); color: #58a6ff; border: 1px solid rgba(56,139,253,0.35); }
-EOF_NODE_CSS
-mv -f /var/www/node/node.css.tmp /var/www/node/node.css && chmod 0644 /var/www/node/node.css
-cat << 'EOF_NODE_HTML' > /var/www/node/index.html.tmp
-<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>Distributed Media Cache Relay</title><link rel="icon" type="image/svg+xml" href="/favicon.svg"><link rel="stylesheet" href="/node.css"></head><body><main><h1>Distributed Media Cache Relay</h1><p>Regional edge caching and static asset synchronization endpoint. Public directory listing is disabled.</p><span class="tag">Edge Relay: Active</span></main></body></html>
-EOF_NODE_HTML
-mv -f /var/www/node/index.html.tmp /var/www/node/index.html && chmod 0644 /var/www/node/index.html
-printf 'User-agent: *\nDisallow: /\n' > /var/www/node/robots.txt.tmp && mv -f /var/www/node/robots.txt.tmp /var/www/node/robots.txt && chmod 0644 /var/www/node/robots.txt
-chown -R "$NGINX_USER:$NGINX_USER" /var/www/node 2>/dev/null || true
-cat << 'EOF_STEAL_CSS' > /var/www/steal/steal.css.tmp
-:root { color-scheme: dark; }
-* { box-sizing: border-box; margin: 0; padding: 0; }
-body {
-    min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center;
-    background: #0d1117; color: #c9d1d9; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-    text-align: center; padding: 24px;
-}
-main { max-width: 560px; background: #161b22; border: 1px solid #30363d; border-radius: 16px; padding: 36px 28px; }
-h1 { font-size: 22px; font-weight: 600; color: #f0f6fc; margin-bottom: 10px; }
-p { font-size: 14px; color: #8b949e; line-height: 1.5; }
-.badge { display: inline-block; margin-top: 18px; padding: 4px 12px; font-size: 12px; border-radius: 999px; background: rgba(46, 160, 67, 0.15); color: #3fb950; border: 1px solid rgba(46, 160, 67, 0.4); }
-EOF_STEAL_CSS
-mv -f /var/www/steal/steal.css.tmp /var/www/steal/steal.css
-chmod 0644 /var/www/steal/steal.css
-
-cat << 'EOF_STEAL_HTML' > /var/www/steal/index.html.tmp
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Edge Content Delivery Node</title>
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-    <link rel="stylesheet" href="/steal.css">
-</head>
-<body>
-    <main>
-        <h1>Edge Content Delivery Node</h1>
-        <p>Static asset distribution endpoint. Direct directory indexing and unauthenticated administrative endpoints are disabled.</p>
-        <span class="badge">Status: Operational</span>
-    </main>
-</body>
-</html>
-EOF_STEAL_HTML
-mv -f /var/www/steal/index.html.tmp /var/www/steal/index.html
-chmod 0644 /var/www/steal/index.html
-
-chown -R "$NGINX_USER:$NGINX_USER" /var/www/steal 2>/dev/null || true
+_decoy_force=0
+[ "${INSTALL_MODE:-1}" = "1" ] && _decoy_force=1
+generate_decoy_site "node" "/var/www/node" "${NODE_DOMAIN:-$PRIMARY_DOMAIN}" "$NGINX_USER" "$_decoy_force"
+generate_decoy_site "steal" "/var/www/steal" "default" "$NGINX_USER" "$_decoy_force"
 chmod 0644 /var/www/html/assets/img/favicon.svg 2>/dev/null || true
 
 ln -sf /var/www/html/assets/img/favicon.svg /var/www/html/favicon.svg
@@ -5439,13 +6821,7 @@ EOF
 mv -f /var/www/html/robots.txt.tmp /var/www/html/robots.txt
 chmod 0644 /var/www/html/robots.txt 2>/dev/null || true
 
-cat << 'EOF' > /var/www/steal/robots.txt.tmp
-User-agent: *
-Allow: /
-EOF
-mv -f /var/www/steal/robots.txt.tmp /var/www/steal/robots.txt
-chmod 0644 /var/www/steal/robots.txt 2>/dev/null || true
-chown "$NGINX_USER:$NGINX_USER" /var/www/steal/robots.txt 2>/dev/null || true
+
 
 cat << 'EOF' > /var/www/html/assets/css/myprivatecloud.css.tmp
 :root {
@@ -6433,6 +7809,100 @@ if [ "${ENABLE_XHTTP:-0}" -eq 1 ]; then
         error_page 400 403 404 405 421 429 500 502 503 504 =404 /404.html;
         proxy_pass http://xray_xhttp_stream;
     }"
+    if [ "${INSTALL_MODE:-1}" = "2" ] && [ -n "${EXISTING_DB_PATH:-}" ] && [ -f "$EXISTING_DB_PATH" ]; then
+        _EXTRA_XH_RAW=$(EXISTING_DB_PATH="$EXISTING_DB_PATH" MAIN_XP="${XHTTP_STREAM_PORT}" MAIN_XPATH="${XHTTP_STREAM_PATH}" PANEL_P="${PANEL_PORT}" SUB_P="${SUB_PORT}" XH_KA="${NGINX_XHTTP_KEEPALIVE:-64}" XH_BUF="${NGINX_XHTTP_BUF:-64k}" XH_BUFS="${NGINX_XHTTP_BUFS:-8 64k}" XH_BUSY="${NGINX_XHTTP_BUSY:-128k}" XH_BODY="${NGINX_XHTTP_BODY_BUF:-512k}" python3 - << 'EOF_EXTRA_XHTTP'
+import base64, json, os, sqlite3
+db_p = os.environ["EXISTING_DB_PATH"]
+seen_ports = {os.environ.get("MAIN_XP", ""), os.environ.get("PANEL_P", ""), os.environ.get("SUB_P", "")}
+seen_paths = {"/" + os.environ.get("MAIN_XPATH", "").strip("/") + "/"}
+ups, bbs, locs = [], [], []
+conn = sqlite3.connect(f"file:{db_p}?mode=ro", uri=True, timeout=5.0)
+cur = conn.cursor()
+ib_cols = {r[1] for r in cur.execute("PRAGMA table_info(inbounds)").fetchall()}
+parts, params = ["enable = 1", "protocol = 'vless'", "stream_settings LIKE '%xhttp%'"], []
+if "node_id" in ib_cols:
+    parts.append("(node_id IS NULL OR node_id = 0)")
+if "origin_node_guid" in ib_cols:
+    pg = cur.execute("SELECT value FROM settings WHERE key='panelGuid' LIMIT 1").fetchone()
+    pgv = str(pg[0]).strip() if pg and pg[0] else ""
+    if pgv:
+        parts.append("(origin_node_guid IS NULL OR origin_node_guid = '' OR origin_node_guid = ?)")
+        params.append(pgv)
+    else:
+        parts.append("(origin_node_guid IS NULL OR origin_node_guid = '')")
+for p_val, st_raw in cur.execute(f"SELECT port, stream_settings FROM inbounds WHERE {' AND '.join(parts)} ORDER BY id ASC", params).fetchall():
+    ps = str(p_val or "").strip()
+    if not ps.isdigit() or ps in seen_ports:
+        continue
+    try:
+        st = json.loads(st_raw) if st_raw else {}
+    except Exception:
+        continue
+    xp = str(st.get("xhttpSettings", {}).get("path", "")).strip()
+    if not xp:
+        continue
+    xclean = xp.strip("/")
+    xnorm = f"/{xclean}/"
+    if not xclean or xnorm in seen_paths or xnorm.startswith("/api/v1/myprivatecloud/"):
+        continue
+    seen_ports.add(ps)
+    seen_paths.add(xnorm)
+    up_name = f"xray_xhttp_stream_{ps}"
+    ups.append(f"    upstream {up_name} {{ server 127.0.0.1:{ps}; keepalive {os.environ['XH_KA']}; keepalive_requests 100000; keepalive_timeout 300s; }}")
+    xbase = f"/{xclean}"
+    ebase = xbase.replace(".", r"\.")
+    if xp.endswith("/"):
+        bbs.append(f"        ~^[01]:[01]:{ebase}/ 0;")
+        lspec = f"location ^~ {xnorm}"
+    else:
+        bbs.append(f"        ~^[01]:[01]:{ebase}(?:/|\\?|$) 0;")
+        lspec = f"location ~ ^{ebase}(?:/|$)"
+    locs.append(
+        f"    {lspec} {{\n"
+        f"        if ($xhttp_allow = 0) {{ return 404; }}\n"
+        f"        gzip off;\n"
+        f"        proxy_http_version 2;\n"
+        f"        proxy_set_header Connection \"\";\n"
+        f"        proxy_set_header Host $host;\n"
+        f"        proxy_set_header X-Real-IP $ak_real_ip;\n"
+        f"        proxy_set_header X-Forwarded-For $ak_real_ip;\n"
+        f"        proxy_set_header X-Forwarded-Proto $scheme;\n"
+        f"        proxy_request_buffering off;\n"
+        f"        proxy_buffering off;\n"
+        f"        proxy_buffer_size {os.environ['XH_BUF']};\n"
+        f"        proxy_buffers {os.environ['XH_BUFS']};\n"
+        f"        proxy_busy_buffers_size {os.environ['XH_BUSY']};\n"
+        f"        client_body_buffer_size {os.environ['XH_BODY']};\n"
+        f"        proxy_max_temp_file_size 0;\n"
+        f"        tcp_nodelay on;\n"
+        f"        tcp_nopush off;\n"
+        f"        proxy_socket_keepalive on;\n"
+        f"        client_body_timeout 1h;\n"
+        f"        send_timeout 1h;\n"
+        f"        proxy_read_timeout 1h;\n"
+        f"        proxy_send_timeout 1h;\n"
+        f"        client_max_body_size 0;\n"
+        f"        proxy_intercept_errors on;\n"
+        f"        error_page 400 403 404 405 421 429 500 502 503 504 =404 /404.html;\n"
+        f"        proxy_pass http://{up_name};\n"
+        f"    }}"
+    )
+conn.close()
+if ups:
+    print(
+        base64.b64encode("\n".join(ups).encode("utf-8")).decode("ascii") + "|" +
+        base64.b64encode("\n".join(bbs).encode("utf-8")).decode("ascii") + "|" +
+        base64.b64encode("\n".join(locs).encode("utf-8")).decode("ascii")
+    )
+EOF_EXTRA_XHTTP
+        )
+        if [ -n "$_EXTRA_XH_RAW" ]; then
+            IFS='|' read -r _EX_UP_B64 _EX_BB_B64 _EX_LOC_B64 <<< "$_EXTRA_XH_RAW"
+            XHTTP_UPSTREAM_LINE+=$'\n'$(printf '%s' "$_EX_UP_B64" | base64 -d)
+            XHTTP_BADBOT_MAP_LINE+=$'\n'$(printf '%s' "$_EX_BB_B64" | base64 -d)
+            XHTTP_NGINX_LOC_BLOCK+=$'\n'$(printf '%s' "$_EX_LOC_B64" | base64 -d)
+        fi
+    fi
 fi
 if [ -z "${PANEL_PORT:-}" ]; then PANEL_PORT="10443"; fi
 if [ -z "${SUB_PORT:-}" ]; then SUB_PORT="55443"; fi
@@ -6905,9 +8375,13 @@ EOF_STEAL_FB_DB
 
     rm -f /etc/nginx/conf.d/02-steal-fallback.conf /etc/nginx/conf.d/02-steal-fallback.conf.tmp
     if [ "${#fallback_steal_domains[@]}" -gt 0 ]; then
+        local _steal_regen=0
+        [ "$sync_phase" = "bootstrap" ] && [ "${INSTALL_MODE:-1}" = "1" ] && _steal_regen=1
         for s_dom in "${fallback_steal_domains[@]}"; do
-            local s_cert_dir s_dom_esc
+            local s_cert_dir s_dom_esc s_root
             s_dom_esc="${s_dom//./\\.}"
+            s_root="/var/www/steal/${s_dom}"
+            generate_decoy_site "steal" "$s_root" "$s_dom" "$NGINX_USER" "$_steal_regen"
             s_cert_dir=$(get_ssl_cert_dir "$s_dom")
             if [ ! -s "${s_cert_dir}/fullchain.pem" ] || [ ! -s "${s_cert_dir}/privkey.pem" ]; then
                 warn "Для Steal-домена $s_dom отсутствует SSL-сертификат. Генерация локального fallback-сертификата во избежание обрыва рукопожатия на :9443..."
@@ -6951,12 +8425,12 @@ ${NGINX_PQ_CURVES_LINE}
     if (\$request_method !~ ^(GET|HEAD|POST)\$) { return 405; }
     error_page 400 403 404 405 413 414 421 429 500 502 503 504 /404.html;
 
-    location = /robots.txt { root /var/www/steal; access_log off; }
-    location ~ ^/(favicon\\.ico|favicon\\.svg)\$ { root /var/www/steal; try_files /favicon.svg =404; access_log off; expires 30d; }
-    location = /assets/img/favicon.svg { root /var/www/steal; try_files /favicon.svg =404; access_log off; expires 7d; }
-    location = /steal.css { root /var/www/steal; expires 7d; access_log off; include /etc/nginx/snippets/hardened-headers.conf; add_header Cache-Control "public, max-age=604800, immutable" always; try_files /steal.css =404; }
+    location = /robots.txt { root ${s_root}; access_log off; }
+    location ~ ^/(favicon\\.ico|favicon\\.svg)\$ { root ${s_root}; try_files /favicon.svg =404; access_log off; expires 30d; }
+    location = /assets/img/favicon.svg { root ${s_root}; try_files /favicon.svg =404; access_log off; expires 7d; }
+    location ~ ^/[a-z0-9_-]+\\.css\$ { root ${s_root}; expires 7d; access_log off; include /etc/nginx/snippets/hardened-headers.conf; add_header Cache-Control "public, max-age=604800, immutable" always; try_files \$uri =404; }
     location /assets/ { return 404; }
-    location = / { default_type text/html; root /var/www/steal; try_files /index.html =404; }
+    location = / { default_type text/html; root ${s_root}; try_files /index.html =404; }
     location / { return 404; }
     location = /404.html { root $WEBROOT; internal; }
     error_page 497 @drop_plain;
@@ -7346,7 +8820,7 @@ EOF
     location ^~ /.well-known/acme-challenge/ { root $WEBROOT; default_type "text/plain"; try_files \$uri =404; }
     location = /robots.txt { root /var/www/node; access_log off; }
     location ~ ^/(favicon\\.ico|favicon\\.svg)\$ { root /var/www/node; try_files /favicon.svg =404; access_log off; expires 30d; }
-    location = /node.css { root /var/www/node; expires 7d; access_log off; include /etc/nginx/snippets/hardened-headers.conf; add_header Cache-Control "public, max-age=604800, immutable" always; try_files /node.css =404; }
+    location ~ ^/[a-z0-9_-]+\.css\$ { root /var/www/node; expires 7d; access_log off; include /etc/nginx/snippets/hardened-headers.conf; add_header Cache-Control "public, max-age=604800, immutable" always; try_files \$uri =404; }
     location = / { default_type text/html; root /var/www/node; try_files /index.html =404; }
     location = /404.html { root $WEBROOT; internal; }
     location / { try_files /.__mpc_404__ =404; }
@@ -7359,7 +8833,7 @@ H2_MASQ_ROOT="$WEBROOT"
 H2_MASQ_STATIC_LOC="    location /assets/ { root $WEBROOT; expires 7d; access_log off; include /etc/nginx/snippets/hardened-headers.conf; add_header Cache-Control \"public, max-age=604800, immutable\" always; try_files \$uri =404; }"
 if [ "${NET_TOPOLOGY:-single}" = "dual_iso" ]; then
     H2_MASQ_ROOT="/var/www/node"
-    H2_MASQ_STATIC_LOC="    location = /node.css { root /var/www/node; expires 7d; access_log off; include /etc/nginx/snippets/hardened-headers.conf; add_header Cache-Control \"public, max-age=604800, immutable\" always; try_files /node.css =404; }"
+    H2_MASQ_STATIC_LOC="    location ~ ^/[a-z0-9_-]+\.css\$ { root /var/www/node; expires 7d; access_log off; include /etc/nginx/snippets/hardened-headers.conf; add_header Cache-Control \"public, max-age=604800, immutable\" always; try_files \$uri =404; }"
 fi
 cat << EOF >> "/etc/nginx/conf.d/01-main.conf.tmp"
 server {
@@ -7756,7 +9230,7 @@ mkdir -p /etc/systemd/system/x-ui.service.d
 _rw_paths_str="-${XUI_DB_DIR:-/etc/x-ui} -${XUI_LOG_DIR:-/var/log/x-ui} -${XUI_BIN_DIR:-/usr/local/x-ui/bin} -/usr/local/x-ui -/run/x-ui"
 _sysd_ver=$(systemctl --version 2>/dev/null | awk 'NR==1{print $2}' || echo "250")
 cat << EOF_SANDBOX_DROPIN > /etc/systemd/system/x-ui.service.d/10-xui-sandbox.conf.tmp
-# Managed by Hardened Master Engine v4.4.0 (synced with /etc/default/x-ui)
+# Managed by Hardened Master Engine v4.5.0 (synced with /etc/default/x-ui)
 [Service]
 ReadWritePaths=${_rw_paths_str}
 ReadWriteDirectories=${_rw_paths_str}
@@ -8215,7 +9689,7 @@ export ADMIN_USER ADMIN_PASS
 PRIMARY_CERT_DIR=$(get_ssl_cert_dir "$PRIMARY_DOMAIN")
 NODE_CERT_DIR=$(get_ssl_cert_dir "${NODE_DOMAIN:-$PRIMARY_DOMAIN}")
 export SSL_BASE_DIR PRIMARY_CERT_DIR NODE_CERT_DIR NODE_DOMAIN NET_TOPOLOGY ADMIN_LOCAL_IP VPN_LOCAL_IP ADMIN_PUBLIC_IP VPN_PUBLIC_IP VLESS_DECRYPTION VLESS_ENCRYPTION MIGRATE_FORCE_MLKEM
-export STEAL_DOMAINS_STR="${STEAL_DOMAINS[*]:-}" INSTALL_MODE ENABLE_AGH AGH_DOMAIN GEO_PROFILE
+export STEAL_DOMAINS_STR="${STEAL_DOMAINS[*]:-}" INSTALL_MODE ENABLE_AGH AGH_DOMAIN GEO_PROFILE DISABLE_IPV6
 
 python3 - << 'EOF_PY_STAGE1'
 # -*- coding: utf-8 -*-
@@ -8714,7 +10188,7 @@ def register_or_get_inbound(ctx, port, proto, tag, remark, s_obj_def, st_obj_def
                     if xh.get(rk) != rv:
                         xh[rk] = rv
                         st_mutated = True
-                if not isinstance(xh.get("xmux"), dict) or xh["xmux"].get("hKeepAlivePeriod") != 3000 or xh["xmux"].get("maxConnections") != "2-3":
+                if not isinstance(xh.get("xmux"), dict) or xh["xmux"].get("hKeepAlivePeriod") != 3000 or xh["xmux"].get("maxConnections") not in ("1-3", "2-3"):
                     xh["xmux"] = {"maxConcurrency": "0", "maxConnections": "2-3", "cMaxReuseTimes": "150-300", "hMaxRequestTimes": "300-500", "hMaxReusableSecs": "900-1800", "hKeepAlivePeriod": 3000}
                     st_mutated = True
             if cur_st.get("sockopt", {}).get("trustedXForwardedFor") != ["X-Forwarded-For"]:
@@ -8722,14 +10196,15 @@ def register_or_get_inbound(ctx, port, proto, tag, remark, s_obj_def, st_obj_def
                 st_mutated = True
             if "externalProxy" in cur_st and isinstance(cur_st["externalProxy"], list):
                 for ep in cur_st["externalProxy"]:
-                    if ep.get("dest") != node_domain or ep.get("sni") != node_domain or ep.get("port") != 443 or ep.get("forceTls") != "tls" or ep.get("remark") != remark or ep.get("fingerprint") != "firefox" or ep.get("alpn") != ["h2"]:
+                    if ep.get("dest") != node_domain or ep.get("sni") != node_domain or ep.get("port") != 443 or ep.get("forceTls") != "tls" or not ep.get("remark") or ep.get("fingerprint") != "firefox" or ep.get("alpn") != ["h2"]:
                         ep["dest"] = node_domain
                         ep["sni"] = node_domain
                         ep["port"] = 443
                         ep["forceTls"] = "tls"
                         ep["fingerprint"] = "firefox"
                         ep["alpn"] = ["h2"]
-                        ep["remark"] = remark
+                        if not ep.get("remark"):
+                            ep["remark"] = remark
                         st_mutated = True
 
         if proto == "amneziawg" and "server" in cur_s:
@@ -8760,6 +10235,34 @@ def register_or_get_inbound(ctx, port, proto, tag, remark, s_obj_def, st_obj_def
                 exp_c = [{"certificateFile": f"{node_cert_dir}/fullchain.pem", "keyFile": f"{node_cert_dir}/privkey.pem"}]
                 if ts.get("certificates") != exp_c:
                     ts["certificates"] = exp_c; st_mutated = True
+            fm = cur_st.get("finalmask")
+            if not isinstance(fm, dict):
+                fm = {}
+                cur_st["finalmask"] = fm
+                st_mutated = True
+            qp = fm.get("quicParams")
+            if not isinstance(qp, dict):
+                qp = {}
+                fm["quicParams"] = qp
+                st_mutated = True
+            _hy2_qp_def = {
+                "congestion": "brutal",
+                "bbrProfile": "aggressive",
+                "brutalUp": os.environ.get("HY2_BRUTAL_UP", "500 mbps"),
+                "brutalDown": os.environ.get("HY2_BRUTAL_DOWN", "500 mbps"),
+                "initStreamReceiveWindow": 8388608,
+                "maxStreamReceiveWindow": 8388608,
+                "initConnectionReceiveWindow": 20971520,
+                "maxConnectionReceiveWindow": 20971520,
+                "maxIncomingStreams": 1024,
+                "disablePathMTUDiscovery": False,
+            }
+            for _qk, _qv in _hy2_qp_def.items():
+                if _qk in ("brutalUp", "brutalDown") and qp.get(_qk):
+                    continue
+                if qp.get(_qk) != _qv:
+                    qp[_qk] = _qv
+                    st_mutated = True
 
         if port_mutated and "externalProxy" in cur_st and isinstance(cur_st["externalProxy"], list) and proto in ("hysteria", "amneziawg"):
             for ep in cur_st["externalProxy"]:
@@ -9078,6 +10581,20 @@ if os.environ.get("ENABLE_HY2") == "1":
     ht_obj = {
         "network": "hysteria",
         "hysteriaSettings": {"version": 2, "udpIdleTimeout": 60, "masquerade": {"type": "proxy", "url": "http://127.0.0.1:8088"}},
+        "finalmask": {
+            "quicParams": {
+                "congestion": "brutal",
+                "bbrProfile": "aggressive",
+                "brutalUp": os.environ.get("HY2_BRUTAL_UP", "500 mbps"),
+                "brutalDown": os.environ.get("HY2_BRUTAL_DOWN", "500 mbps"),
+                "initStreamReceiveWindow": 8388608,
+                "maxStreamReceiveWindow": 8388608,
+                "initConnectionReceiveWindow": 20971520,
+                "maxConnectionReceiveWindow": 20971520,
+                "maxIncomingStreams": 1024,
+                "disablePathMTUDiscovery": False
+            }
+        },
         "security": "tls",
         "tlsSettings": {
             "serverName": node_domain, "minVersion": "1.3", "maxVersion": "1.3",
@@ -9278,7 +10795,7 @@ if "clients" in tables:
                     cur.execute("SELECT COUNT(*) FROM client_inbounds WHERE inbound_id = ?", (cur_ib_id,))
                     if (cur.fetchone()[0] or 0) == 0:
                         if attach_new_ib:
-                            cur.execute("SELECT id, flow FROM clients WHERE enable = 1 AND uuid IS NOT NULL AND uuid != '' ORDER BY id ASC")
+                            cur.execute("SELECT id, flow FROM clients WHERE enable = 1 AND uuid IS NOT NULL AND uuid != '' AND LOWER(email) != 'awg-v3-client' ORDER BY id ASC")
                             for ex_cid, ex_flow in cur.fetchall():
                                 if cur_ib_proto == "hysteria":
                                     f_ov = ""
@@ -9972,7 +11489,7 @@ if [ -f /usr/local/x-ui/bin/config.json ]; then
     fi
 fi
 
-if ! pgrep -f '/usr/local/x-ui/bin/xray' >/dev/null 2>&1; then
+if ! pgrep -f "${XUI_BIN_DIR:-/usr/local/x-ui/bin}/xray" >/dev/null 2>&1; then
     warn "Процесс Xray ещё не активен; проверьте логи 3X-UI (journalctl -u x-ui -n 20)."
 else
     ok "Процесс Xray-core активен и обслуживает инбаунды."
@@ -11960,7 +13477,7 @@ agh_on = os.environ.get("ENABLE_AGH", "0") == "1"
 
 managed_comments = {
     "SSH", "SSH Target Port", "HTTP ACME", "HTTPS L4 Router",
-    "Hysteria 2", "AmneziaWG Native awg0 Base", "3X-UI AWG v3.2", "AdGuard DNS awg0 UDP", "AdGuard DNS awg0 TCP",
+    "Hysteria 2", "AmneziaWG Native awg0 Base", "3X-UI AWG v3.2", "AdGuard DNS awg0 UDP", "AdGuard DNS awg0 TCP", "SSH Active Safeguard",
 }
 
 to_delete = []
@@ -12027,7 +13544,7 @@ if [ "${NET_TOPOLOGY:-single}" != "single" ] && [ -n "${ADMIN_LOCAL_IP:-}" ] && 
     ufw allow to "${ADMIN_LOCAL_IP}" port "${TARGET_SSH_PORT}" proto tcp comment 'SSH' >/dev/null 2>&1 || true
     if [ -n "${SSH_CONNECTION:-}" ]; then
         _cur_ssh_dst=$(echo "$SSH_CONNECTION" | awk '{print $3}')
-        [ "$_cur_ssh_dst" = "$VPN_LOCAL_IP" ] && ufw allow to "${VPN_LOCAL_IP}" port "${TARGET_SSH_PORT}" proto tcp comment 'SSH Active Safeguard' >/dev/null 2>&1 || true
+        [ "$_cur_ssh_dst" = "$VPN_LOCAL_IP" ] && { ufw allow to "${VPN_LOCAL_IP}" port "${TARGET_SSH_PORT}" proto tcp comment 'SSH Active Safeguard' >/dev/null 2>&1 || true; warn "Добавлено временное правило UFW SSH Active Safeguard на IP2; после переподключения к IP1 перезапустите установку или удалите его вручную."; }
     fi
     ufw allow to "${ADMIN_LOCAL_IP}" port 80 proto tcp comment 'HTTP ACME' >/dev/null 2>&1 || true
     ufw allow to "${ADMIN_LOCAL_IP}" port 443 proto tcp comment 'HTTPS L4 Router' >/dev/null 2>&1 || true
@@ -12283,6 +13800,8 @@ cat << EOF_MSS_SCRIPT > "${MSS_SCRIPT}.tmp"
 set -Eeuo pipefail
 while iptables -w 5 -t nat -D POSTROUTING -s 10.9.0.0/24 -o ${DEFAULT_IF} -j MASQUERADE 2>/dev/null; do :; done
 while iptables -w 5 -t nat -D POSTROUTING -s 10.8.1.0/24 -o ${DEFAULT_IF} -j MASQUERADE 2>/dev/null; do :; done
+while iptables -w 5 -t nat -D POSTROUTING -s 10.9.0.0/24 -o ${VPN_IF:-$DEFAULT_IF} -j MASQUERADE 2>/dev/null; do :; done
+while iptables -w 5 -t nat -D POSTROUTING -s 10.8.1.0/24 -o ${VPN_IF:-$DEFAULT_IF} -j MASQUERADE 2>/dev/null; do :; done
 while iptables -w 5 -t nat -D POSTROUTING -j HARDENED_NAT 2>/dev/null; do :; done
 iptables -w 5 -t nat -F HARDENED_NAT 2>/dev/null || true
 iptables -w 5 -t nat -X HARDENED_NAT 2>/dev/null || true
@@ -12323,6 +13842,16 @@ iptables -w 5 -t nat -A POSTROUTING -j HARDENED_NAT
 iptables -w 5 -t mangle -A HARDENED_MSS -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
 iptables -w 5 -t mangle -I FORWARD 1 -j HARDENED_MSS
 EOF_MSS_TAIL
+if [ "${DISABLE_IPV6:-0}" -eq 0 ] && command -v ip6tables >/dev/null 2>&1; then
+    cat << 'EOF_MSS6_TAIL' >> "${MSS_SCRIPT}.tmp"
+while ip6tables -w 5 -t mangle -D FORWARD -j HARDENED_MSS6 2>/dev/null; do :; done
+ip6tables -w 5 -t mangle -F HARDENED_MSS6 2>/dev/null || true
+ip6tables -w 5 -t mangle -X HARDENED_MSS6 2>/dev/null || true
+ip6tables -w 5 -t mangle -N HARDENED_MSS6
+ip6tables -w 5 -t mangle -A HARDENED_MSS6 -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
+ip6tables -w 5 -t mangle -I FORWARD 1 -j HARDENED_MSS6
+EOF_MSS6_TAIL
+fi
 mv -f "${MSS_SCRIPT}.tmp" "$MSS_SCRIPT"
 chmod 0700 "$MSS_SCRIPT"
 
@@ -12623,7 +14152,15 @@ if [ "$NGINX_WAS_HELD" -eq 0 ] && dpkg -s nginx >/dev/null 2>&1; then
                 systemctl reload nginx 2>/dev/null || true
                 log "Nginx безопасно обновлён до ${NGINX_CAND} (nginx -t PASS)."
             else
-                warn "КРИТИЧНО: nginx -t провалился после обновления Nginx до ${NGINX_CAND}! Бэкап конфига: ${BACKUP_DIR}/nginx_cfg_${TS}. Блокирую перезагрузку."
+                warn "КРИТИЧНО: nginx -t провалился после обновления Nginx до ${NGINX_CAND}! Выполняю откат /etc/nginx из ${BACKUP_DIR}/nginx_cfg_${TS}..."
+                if [ -d "${BACKUP_DIR}/nginx_cfg_${TS}" ]; then
+                    mv -f /etc/nginx "/etc/nginx.failed_${TS}" 2>/dev/null || true
+                    cp -a "${BACKUP_DIR}/nginx_cfg_${TS}" /etc/nginx 2>/dev/null || true
+                    if nginx -t >/dev/null 2>&1; then
+                        systemctl reload nginx 2>/dev/null || true
+                        warn "Конфигурация /etc/nginx восстановлена (nginx -t PASS). Перезагрузка заблокирована."
+                    fi
+                fi
                 exit 1
             fi
         fi
@@ -12923,7 +14460,7 @@ fi
     umask 077
     cat << EOF > "$CRED_FILE.tmp"
 =====================================================================
-  УЧЕТНЫЕ ДАННЫЕ ВАШЕГО СЕРВЕРА (Hardened Master Engine v4.4.0)
+  УЧЕТНЫЕ ДАННЫЕ ВАШЕГО СЕРВЕРА (Hardened Master Engine v4.5.0)
   ОС: $(grep PRETTY_NAME /etc/os-release | cut -d= -f2 | tr -d '"')
   Панель / Ядро:  3X-UI v${DETECTED_XUI_VER:-3.13.0} + Xray-core ${DETECTED_XRAY_VER}
   Nginx Mainline: ${INSTALLED_NGINX_VER} (proxy_http_version 2)
@@ -12978,7 +14515,7 @@ done
 
 echo
 echo -e "${GREEN}=====================================================================${NC}"
-echo -e "${GREEN}  СИСТЕМА УСПЕШНО РАЗВЕРНУТА (v4.4.0 MyPrivateCloud ULTRA)!            ${NC}"
+echo -e "${GREEN}  СИСТЕМА УСПЕШНО РАЗВЕРНУТА (v4.5.0 MyPrivateCloud ULTRA)!            ${NC}"
 echo -e "${GREEN}=====================================================================${NC}"
 echo -e "  Сайт-маскировка MyPrivateCloud:  ${CYAN}https://${PRIMARY_DOMAIN}/${NC}"
 echo -e "  Скрытый SSO Hub:             ${WHITE}Кнопка «${DECOY_BTN_LABEL}» в правом верхнем углу шапки${NC}"
@@ -13898,6 +15435,7 @@ def discover(args: argparse.Namespace) -> Cfg:
     p_port = int(str(cfg_j.get("panel_port") or env_m.get("PANEL_PORT") or "10443"))
     s_port = int(str(cfg_j.get("sub_port") or env_m.get("SUB_PORT") or "55443"))
     x_port = 50443
+    x_matched = False
     hy2_p = args.hy2_port
     awg3_p = 0
     nawg_p = 0
@@ -13942,8 +15480,11 @@ def discover(args: argparse.Namespace) -> Cfg:
                 ):
                     st = json.loads(st_raw) if st_raw else {}
                     if pr == "vless" and "xhttpSettings" in st:
-                        x_port = int(port)
-                        xp = xp or str(st["xhttpSettings"].get("path", ""))
+                        p_cand = str(st["xhttpSettings"].get("path", ""))
+                        if (not x_matched and not args.xhttp_path) or (args.xhttp_path and p_cand.strip("/") == args.xhttp_path.strip("/")):
+                            x_port = int(port)
+                            xp = xp or p_cand
+                            x_matched = True
                     if pr == "vless" and "realitySettings" in st:
                         r_ports.append(int(port))
                         rs_d = st["realitySettings"]
@@ -14787,7 +16328,7 @@ def run_remote_checks(cfg: Cfg) -> List[Check]:
             sp_api = http_sni(cfg.ip, cfg.p_dom, "GET", "/api/v1/myprivatecloud/status", spoof_h, to=cfg.to)[0]
             sp_nodes = http_sni(cfg.ip, cfg.p_dom, "GET", "/api/v1/myprivatecloud/storage/nodes", spoof_h, to=cfg.to)[0]
             ip_leaks: List[str] = []
-            chk_tokens = list(dict.fromkeys([x for x in (cfg.ip, cfg.pub_ip, "127.0.0.1", "10.8.1.", "10.9.0.") if x]))
+            chk_tokens = list(dict.fromkeys([x for x in (cfg.ip, cfg.pub_ip, cfg.adm_loc_ip, cfg.vpn_loc_ip, cfg.vpn_pub_ip, "127.0.0.1", "10.8.1.", "10.9.0.") if x]))
             port_pat = re.compile(r":(?:10443|55443|50443|20443|8088|9443|62789|11111|3000)\b")
             for sn, tx in texts:
                 for tok in chk_tokens:
@@ -15099,7 +16640,15 @@ def run_remote_checks(cfg: Cfg) -> List[Check]:
                     pub_title="Скрытие веб-админки DoH под 404",
                 )
             )
-            open_doh = adg == 200 or adp == 200
+            open_doh_targets: List[str] = []
+            if adg == 200 or adp == 200:
+                open_doh_targets.append(f"{cfg.agh_dom}(GET={adg},POST={adp})")
+            if is_dual_iso and doh_dom and doh_dom != cfg.agh_dom:
+                ndg, _, _, _, _ = http_sni(doh_ip, doh_dom, "GET", f"/dns-query?dns={b64q}", {"Accept": "application/dns-message"}, to=cfg.to)
+                ndp, _, _, _, _ = http_sni(doh_ip, doh_dom, "POST", "/dns-query", {"Content-Type": "application/dns-message"}, wq, to=cfg.to)
+                if ndg == 200 or ndp == 200:
+                    open_doh_targets.append(f"{doh_dom}(GET={ndg},POST={ndp})")
+            open_doh = bool(open_doh_targets)
             items.append(
                 Check(
                     "R5-03",
@@ -15107,9 +16656,9 @@ def run_remote_checks(cfg: Cfg) -> List[Check]:
                     "Проверка на Open DoH Resolver (/dns-query)",
                     "HIGH",
                     "WARN" if open_doh else "PASS",
-                    f"ПУБЛИЧНЫЙ /dns-query ОТКРЫТ БЕЗ ClientID (GET={adg}, POST={adp}) — риск DNS-абуза!"
+                    f"ПУБЛИЧНЫЙ /dns-query ОТКРЫТ БЕЗ ClientID ({open_doh_targets}) — риск DNS-абуза!"
                     if open_doh
-                    else f"Публичный /dns-query закрыт (GET={adg}, POST={adp}).",
+                    else f"Публичный /dns-query закрыт (GET={adg}, POST={adp}" + (", IP2 OK)." if (is_dual_iso and doh_dom and doh_dom != cfg.agh_dom) else ")."),
                     "Ограничьте location /dns-query (return 404)" if open_doh else "",
                     "Open DoH Resolver доступен любому без ClientID!" if open_doh else "Публичный DoH закрыт",
                     "Проверка на Open DoH Resolver (/dns-query)",
@@ -15288,10 +16837,10 @@ def run_local_checks(cfg: Cfg) -> List[Check]:
         Check(
             "L1-07",
             "L1. Стек Nginx 1.31.11+ & Xray v26.12.22",
-            "Актуальность версии Xray-core (MPTCP CVE-2026-98432, PQ, 3X-UI v3.13 sync)",
+            "Актуальность версии Xray-core (PQ, Go MPTCP surface для CVE-2026-98432, 3X-UI v3.13 sync)",
             "CRITICAL" if (xv_t is not None and xv_t < (26, 10, 31)) else "LOW",
             "FAIL" if (xv_t is not None and not xv_ok) else ("WARN" if not xv_latest else "PASS"),
-            f"Xray-core v{xray_ver_str} ({'актуален >= v26.12.22' if xv_latest else ('защита MPTCP/CA OK, рекомендуется >= v26.12.22 под 3X-UI v3.13.0' if xv_ok else 'УЯЗВИМ к CVE-2026-98432 MPTCP / устаревший PQ!')})",
+            f"Xray-core v{xray_ver_str} ({'актуален >= v26.12.22' if xv_latest else ('OK, рекомендуется >= v26.12.22 под 3X-UI v3.13.0' if xv_ok else 'устаревший релиз; CVE-2026-98432 — баг ядра Linux, требуется обновление ядра и net.mptcp.enabled=0!')})",
             "Обновите Xray-core до >= v26.12.22" if not xv_latest else "",
             pub_title="Актуальность ядра Xray-core (>= v26.12.22)",
         )
@@ -15314,36 +16863,38 @@ def run_local_checks(cfg: Cfg) -> List[Check]:
                 else:
                     nc_l_parts.append("(origin_node_guid IS NULL OR origin_node_guid = '')")
             nc_l = (" AND " + " AND ".join(nc_l_parts)) if nc_l_parts else ""
-            rx = cn.execute(
-                f"SELECT listen, settings, stream_settings FROM inbounds WHERE enable=1 AND protocol='vless' AND stream_settings LIKE '%xhttp%'{nc_l} LIMIT 1",
+            rx_rows = cn.execute(
+                f"SELECT tag, listen, settings, stream_settings FROM inbounds WHERE enable=1 AND protocol='vless' AND stream_settings LIKE '%xhttp%'{nc_l} ORDER BY id ASC",
                 nc_l_params,
-            ).fetchone()
-            if rx:
-                x_listen = str(rx[0] or "").strip()
-                xs = json.loads(rx[1])
-                xst = json.loads(rx[2])
-                xh = xst.get("xhttpSettings", {})
-                xm = xh.get("xmux", {})
-                ep = (xst.get("externalProxy") or [{}])[0]
+            ).fetchall()
+            if rx_rows:
                 errs: List[str] = []
-                if x_listen not in ("127.0.0.1", "::1") and not x_listen.startswith("/"):
-                    errs.append(f"listen={x_listen or '0.0.0.0'}!=127.0.0.1(риск_Xray_#7508)")
-                has_pq = str(xs.get("decryption", "")).startswith("mlkem768")
-                if not has_pq:
-                    errs.append("нет mlkem768")
-                elif not any(c.get("flow") == "xtls-rprx-vision" for c in xs.get("clients", [])):
-                    errs.append("нет flow xtls-rprx-vision")
-                if (
-                    xh.get("mode") != "stream-one"
-                    or not xh.get("xPaddingObfsMode")
-                    or xh.get("xPaddingKey") != "X-Amz-Meta-Trace"
-                    or xh.get("xPaddingBytes") != "120-1120"
-                ):
-                    errs.append("отклонение xhttpSettings/padding")
-                if xm.get("hKeepAlivePeriod") != 3000 or xm.get("maxConnections") not in ("1-3", "2-3"):
-                    errs.append("xmux")
-                if ep.get("alpn") != ["h2"] or ep.get("fingerprint") != "firefox":
-                    errs.append("externalProxy")
+                for x_tag, x_lis_raw, x_s_raw, x_st_raw in rx_rows:
+                    pfx = f"{x_tag}:" if len(rx_rows) > 1 else ""
+                    x_listen = str(x_lis_raw or "").strip()
+                    xs = json.loads(x_s_raw)
+                    xst = json.loads(x_st_raw)
+                    xh = xst.get("xhttpSettings", {})
+                    xm = xh.get("xmux", {})
+                    ep = (xst.get("externalProxy") or [{}])[0]
+                    if x_listen not in ("127.0.0.1", "::1") and not x_listen.startswith("/"):
+                        errs.append(f"{pfx}listen={x_listen or '0.0.0.0'}!=127.0.0.1(риск_Xray_#7508)")
+                    has_pq = str(xs.get("decryption", "")).startswith("mlkem768")
+                    if not has_pq:
+                        errs.append(f"{pfx}нет mlkem768")
+                    elif not any(c.get("flow") == "xtls-rprx-vision" for c in xs.get("clients", [])):
+                        errs.append(f"{pfx}нет flow xtls-rprx-vision")
+                    if (
+                        xh.get("mode") != "stream-one"
+                        or not xh.get("xPaddingObfsMode")
+                        or xh.get("xPaddingKey") != "X-Amz-Meta-Trace"
+                        or xh.get("xPaddingBytes") != "120-1120"
+                    ):
+                        errs.append(f"{pfx}отклонение xhttpSettings/padding")
+                    if xm.get("hKeepAlivePeriod") != 3000 or xm.get("maxConnections") not in ("1-3", "2-3"):
+                        errs.append(f"{pfx}xmux")
+                    if ep.get("alpn") != ["h2"] or ep.get("fingerprint") != "firefox":
+                        errs.append(f"{pfx}externalProxy")
                 items.append(
                     Check(
                         "L1-01",
@@ -15353,7 +16904,7 @@ def run_local_checks(cfg: Cfg) -> List[Check]:
                         "FAIL" if errs else "PASS",
                         f"Ошибки: {errs}"
                         if errs
-                        else "Эталон xHTTP соблюдён (ML-KEM-768, Vision, X-Amz-Meta-Trace 120-1120, stream-one, xmux 3000s, h2, firefox, listen=127.0.0.1).",
+                        else f"Эталон xHTTP соблюдён для всех ({len(rx_rows)}) инбаундов (ML-KEM-768, Vision, X-Amz-Meta-Trace 120-1120, stream-one, xmux 3000s, h2, firefox, listen=127.0.0.1).",
                         "Исправьте xHTTP-параметры и закрепите listen=127.0.0.1 в x-ui.db" if errs else "",
                         pub_title="Эталон xHTTP (ML-KEM-768 + Vision + xmux + listen)",
                     )
