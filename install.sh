@@ -12,6 +12,7 @@ umask 077
 # PATCH_ADDON_DECOY_V45_0_APPLIED
 # PATCH_AUDIT_V45_2_APPLIED
 # PATCH_V45_1_TARGETED_APPLIED
+# PATCH_AUDIT_V45_3_APPLIED
 
 ADDON_REQ_REALITY=0
 ADDON_REQ_XHTTP=0
@@ -130,7 +131,29 @@ cleanup() {
             systemctl daemon-reload 2>/dev/null || true
             _need_xui_start=1
         fi
-        if [ "${_need_xui_start:-0}" -eq 1 ]; then
+        local _rb_bin_dir="${XUI_BIN_DIR:-/usr/local/x-ui/bin}"
+        local _rb_f _rb_orig _rb_abs _rb_changed=0
+        for _rb_f in /etc/systemd/system/x-ui.service.d/20-mpc-hardening.conf.pre_upd.bak "${_rb_bin_dir}"/xray*.pre_upd.bak "${_rb_bin_dir}"/*.dat.pre_upd.bak "${_rb_bin_dir}"/mtg-linux-*.pre_upd.bak; do
+            [ -e "$_rb_f" ] || [ -L "$_rb_f" ] || continue
+            _rb_orig="${_rb_f%.pre_upd.bak}"
+            mv -Tf "$_rb_f" "$_rb_orig" 2>/dev/null || true
+            if [[ "$_rb_orig" == *.conf ]] || [[ "$_rb_orig" == *.dat ]]; then
+                [ -L "$_rb_orig" ] || chmod 0644 "$_rb_orig" 2>/dev/null || true
+            else
+                [ -L "$_rb_orig" ] || chmod 0755 "$_rb_orig" 2>/dev/null || true
+            fi
+            _rb_changed=1
+        done
+        for _rb_abs in /etc/systemd/system/x-ui.service.pre_upd.absent /etc/systemd/system/x-ui.service.d/10-xui-sandbox.conf.pre_upd.absent /etc/systemd/system/x-ui.service.d/20-mpc-hardening.conf.pre_upd.absent; do
+            if [ -f "$_rb_abs" ]; then
+                rm -f "${_rb_abs%.pre_upd.absent}" "$_rb_abs" 2>/dev/null || true
+                _rb_changed=1
+            fi
+        done
+        if [ "$_rb_changed" -eq 1 ]; then
+            systemctl daemon-reload 2>/dev/null || true
+        fi
+        if [ "${_need_xui_start:-0}" -eq 1 ] && [ -f /etc/systemd/system/x-ui.service ]; then
             systemctl start x-ui 2>/dev/null || true
         fi
         if ! grep -qE '^\s*nameserver\s+127\.0\.0\.1\b' /etc/resolv.conf 2>/dev/null; then
@@ -240,22 +263,29 @@ rm -f /usr/share/keyrings/nginx-archive-keyring.gpg.tmp 2>/dev/null || true
 if [ -f /etc/apt/sources.list.d/nginx.list ] && [ ! -s /usr/share/keyrings/nginx-archive-keyring.gpg ]; then
     rm -f /etc/apt/sources.list.d/nginx.list /etc/apt/preferences.d/99nginx 2>/dev/null || true
 fi
+AMNEZIA_KEY_DEFERRED=0
 AMNEZIA_KEY_VALID=0
-if [ -s /etc/apt/keyrings/amnezia.gpg ] && command -v gpg >/dev/null 2>&1; then
-    if gpg --no-default-keyring --keyring /etc/apt/keyrings/amnezia.gpg --list-keys 4166F2C257290828 >/dev/null 2>&1; then
-        AMNEZIA_KEY_VALID=1
+if [ -s /etc/apt/keyrings/amnezia.gpg ]; then
+    if command -v gpg >/dev/null 2>&1; then
+        if gpg --no-default-keyring --keyring /etc/apt/keyrings/amnezia.gpg --list-keys 4166F2C257290828 >/dev/null 2>&1; then
+            AMNEZIA_KEY_VALID=1
+        fi
+    else
+        AMNEZIA_KEY_DEFERRED=1
     fi
 fi
-for apt_f in /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
-    [ -f "$apt_f" ] || continue
-    if grep -qiE 'launchpadcontent\.net/amnezia|launchpad\.net/amnezia|amnezia/ppa' "$apt_f" 2>/dev/null; then
-        if [ "$AMNEZIA_KEY_VALID" -ne 1 ] || ! grep -q '/etc/apt/keyrings/amnezia.gpg' "$apt_f" 2>/dev/null; then
-            rm -f "$apt_f" 2>/dev/null || true
+if [ "$AMNEZIA_KEY_DEFERRED" -eq 0 ]; then
+    for apt_f in /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+        [ -f "$apt_f" ] || continue
+        if grep -qiE 'launchpadcontent\.net/amnezia|launchpad\.net/amnezia|amnezia/ppa' "$apt_f" 2>/dev/null; then
+            if [ "$AMNEZIA_KEY_VALID" -ne 1 ] || ! grep -q '/etc/apt/keyrings/amnezia.gpg' "$apt_f" 2>/dev/null; then
+                rm -f "$apt_f" 2>/dev/null || true
+            fi
         fi
+    done
+    if [ "$AMNEZIA_KEY_VALID" -ne 1 ]; then
+        rm -f /etc/apt/sources.list.d/amnezia.list /etc/apt/keyrings/amnezia.gpg 2>/dev/null || true
     fi
-done
-if [ "$AMNEZIA_KEY_VALID" -ne 1 ]; then
-    rm -f /etc/apt/sources.list.d/amnezia.list /etc/apt/keyrings/amnezia.gpg 2>/dev/null || true
 fi
 if [ -f /usr/share/keyrings/nginx-archive-keyring.gpg ] && [ ! -s /usr/share/keyrings/nginx-archive-keyring.gpg ]; then
     rm -f /usr/share/keyrings/nginx-archive-keyring.gpg 2>/dev/null || true
@@ -720,6 +750,25 @@ if [ "${#MISSING_CRITICAL[@]}" -gt 0 ]; then
     die "Критические базовые утилиты не установлены: ${MISSING_CRITICAL[*]}. Проверьте доступ к сети и репозиториям APT."
 fi
 
+if [ "${AMNEZIA_KEY_DEFERRED:-0}" -eq 1 ]; then
+    AMNEZIA_KEY_VALID=0
+    if [ -s /etc/apt/keyrings/amnezia.gpg ] && gpg --no-default-keyring --keyring /etc/apt/keyrings/amnezia.gpg --list-keys 4166F2C257290828 >/dev/null 2>&1; then
+        AMNEZIA_KEY_VALID=1
+    fi
+    for apt_f in /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+        [ -f "$apt_f" ] || continue
+        if grep -qiE 'launchpadcontent\.net/amnezia|launchpad\.net/amnezia|amnezia/ppa' "$apt_f" 2>/dev/null; then
+            if [ "$AMNEZIA_KEY_VALID" -ne 1 ] || ! grep -q '/etc/apt/keyrings/amnezia.gpg' "$apt_f" 2>/dev/null; then
+                rm -f "$apt_f" 2>/dev/null || true
+            fi
+        fi
+    done
+    if [ "$AMNEZIA_KEY_VALID" -ne 1 ]; then
+        rm -f /etc/apt/sources.list.d/amnezia.list /etc/apt/keyrings/amnezia.gpg 2>/dev/null || true
+    fi
+    AMNEZIA_KEY_DEFERRED=0
+fi
+
 ok "Базовые утилиты готовы к работе (минимальный footprint)."
 
 USED_TCP_PORTS_REG=()
@@ -796,7 +845,7 @@ is_udp_port_free() {
     if command -v ss >/dev/null 2>&1; then
         local cur_awg_p=""
         if [ -f /etc/amnezia/amneziawg/awg0.conf ]; then
-            cur_awg_p=$(grep -E '^\s*ListenPort\s*=' /etc/amnezia/amneziawg/awg0.conf 2>/dev/null | head -n1 | awk -F= '{print $2}' | tr -d '[:space:]' || echo "")
+            cur_awg_p=$(grep -E '^\s*ListenPort\s*=' /etc/amnezia/amneziawg/awg0.conf 2>/dev/null | head -n1 | sed 's/#.*//' | awk -F= '{print $2}' | tr -d '[:space:]' || echo "")
         fi
         if [ "$owner" = "awg0" ]; then
             if [ "$p" != "$cur_awg_p" ] && ss -ulnp 2>/dev/null | awk -v port="$p" '$4 ~ (":" port "$") {f=1} END {exit !f}'; then
@@ -949,7 +998,7 @@ detect_wan_interface() {
         local dev="${1:-}"
         [ -n "$dev" ] && [ -d "/sys/class/net/$dev" ] || return 1
         case "$dev" in
-            lo|docker*|veth*|br-*|virbr*|tun*|tap*|wg*|awg*|tailscale*|zt*|dummy*) return 1 ;;
+            lo|docker*|veth*|br-*|virbr*|tun*|tap*|wg*|awg*|tailscale*|zt*|dummy*|cni*|flannel*|cali*|cilium*|podman*|warp*) return 1 ;;
         esac
         return 0
     }
@@ -977,7 +1026,7 @@ detect_wan_interface() {
             [ -e "$dev_path" ] || continue
             candidate=$(basename "$dev_path")
             case "$candidate" in
-                lo|docker*|veth*|br-*|virbr*|tun*|tap*|wg*|awg*|tailscale*|zt*|dummy*)
+                lo|docker*|veth*|br-*|virbr*|tun*|tap*|wg*|awg*|tailscale*|zt*|dummy*|cni*|flannel*|cali*|cilium*|podman*|warp*)
                     continue
                     ;;
             esac
@@ -988,7 +1037,7 @@ detect_wan_interface() {
                     carrier=$(cat "$dev_path/carrier" 2>/dev/null || echo "0")
                 fi
                 if [ "$operstate" = "up" ] || [ "$operstate" = "unknown" ] || [ "$carrier" = "1" ]; then
-                    if ip -4 addr show dev "$candidate" 2>/dev/null | grep -vq "127.0.0." && ip -4 addr show dev "$candidate" 2>/dev/null | grep -q "inet "; then
+                    if ip -4 addr show dev "$candidate" 2>/dev/null | awk '/inet / && $2 !~ /^127\./ {f=1} END {exit !f}'; then
                         iface="$candidate"
                         break
                     fi
@@ -1071,7 +1120,7 @@ scan_ipv4_topology() {
     raw_rows=$(DEFAULT_IF="$DEFAULT_IF" python3 - << 'EOF_SCAN_IPS'
 import ipaddress, os, re, subprocess
 def_if = os.environ.get("DEFAULT_IF", "eth0")
-virt = ("lo","docker","veth","br-","virbr","tun","tap","wg","awg","tailscale","zt","dummy")
+virt = ("lo","docker","veth","br-","virbr","tun","tap","wg","awg","tailscale","zt","dummy","cni","flannel","cali","cilium","podman","warp")
 def rtxt(a):
     try:
         r = subprocess.run(a, capture_output=True, text=True, timeout=4)
@@ -1275,7 +1324,7 @@ init_gh_mirrors() {
         fi
     done
 
-    if [ "${#ACTIVE_GH_PROXIES[@]}" -eq 0 ]; then
+    if [ "${#ACTIVE_GH_PROXIES[@]}" -eq 0 ] && [ "${GH_DIRECT_OK:-1}" -eq 0 ]; then
         ACTIVE_GH_PROXIES=("https://gh-proxy.com/" "https://gh-proxy.org/" "https://ghproxy.net/")
     fi
     GH_MIRRORS_INITIALIZED=1
@@ -1361,7 +1410,7 @@ _extract_sha_from_manifest() {
             awk -F'[=[:space:]]+' '/SHA2-256|SHA256/{for(i=1;i<=NF;i++) if($i ~ /^[0-9a-fA-F]{64}$/){print tolower($i); exit}}' "$m_file" 2>/dev/null || true
             ;;
         ag_checksums)
-            awk -v fn="$fn_hint" '$2 ~ fn {print tolower($1); exit}' "$m_file" 2>/dev/null || true
+            awk -v fn="$fn_hint" '{f=$2; sub(/^(\*|\.\/)/, "", f); if (f == fn) {print tolower($1); exit}}' "$m_file" 2>/dev/null || true
             ;;
         *)
             awk '{for(i=1;i<=NF;i++) if($i ~ /^[0-9a-fA-F]{64}$/){print tolower($i); exit}}' "$m_file" 2>/dev/null || true
@@ -1709,8 +1758,8 @@ is_valid_real_cert() {
     subj=$(openssl x509 -in "$cert_f" -noout -subject 2>/dev/null | sed 's/^subject=//' || echo "")
     [ -n "$iss" ] && [ "$iss" != "$subj" ] || return 1
     local c_pub k_pub
-    c_pub=$(openssl x509 -in "$cert_f" -noout -pubkey 2>/dev/null | openssl md5 2>/dev/null || echo "c")
-    k_pub=$(openssl pkey -in "$key_f" -pubout 2>/dev/null | openssl md5 2>/dev/null || echo "k")
+    c_pub=$(openssl x509 -in "$cert_f" -noout -pubkey 2>/dev/null | openssl dgst -sha256 2>/dev/null || echo "c")
+    k_pub=$(openssl pkey -in "$key_f" -pubout 2>/dev/null | openssl dgst -sha256 2>/dev/null || echo "k")
     [ "$c_pub" = "$k_pub" ]
 }
 
@@ -2034,7 +2083,7 @@ EOF_ADDON_CFG_READ
     local ngx_ossl_ver
     ngx_ossl_ver=$(nginx -V 2>&1 | sed -nE 's/.*(running|built) with OpenSSL ([0-9]+\.[0-9]+\.[0-9]+).*/\2/p' | tail -n1 || true)
     if openssl list -tls-groups 2>/dev/null | grep -qi 'X25519MLKEM768'; then
-        if [ -z "$ngx_ossl_ver" ] || dpkg --compare-versions "$ngx_ossl_ver" "ge" "3.5.0" 2>/dev/null; then
+        if [ -n "$ngx_ossl_ver" ] && dpkg --compare-versions "$ngx_ossl_ver" "ge" "3.5.0" 2>/dev/null; then
             NGINX_PQ_CURVES_LINE="    ssl_ecdh_curve X25519MLKEM768:X25519:prime256v1:secp384r1;"
         fi
     fi
@@ -2425,7 +2474,7 @@ EOF_ADDON_SCAN_DB
 
     if [ "$addon_need_db" -eq 1 ]; then
         local cl_cnt
-        cl_cnt=$(sqlite_ro "$db_p" "SELECT COUNT(*) FROM clients WHERE enable = 1 AND uuid IS NOT NULL AND uuid != '';")
+        cl_cnt=$(sqlite_ro "$db_p" "SELECT COUNT(*) FROM clients WHERE enable = 1 AND uuid IS NOT NULL AND uuid != '' AND LOWER(email) != 'awg-v3-client';")
         if [ "${cl_cnt:-0}" -gt 0 ]; then
             if prompt_yes_no "  Привязать к новым инбаундам всех активных клиентов (${cl_cnt})? (n = только Test)" "n"; then
                 attach_all_clients="1"
@@ -2466,8 +2515,11 @@ EOF_ADDON_SCAN_DB
     [ -d /etc/nginx/conf.d ] && cp -a /etc/nginx/conf.d "$NGINX_PRE_BAK/"
     [ -d /etc/nginx/stream.d ] && cp -a /etc/nginx/stream.d "$NGINX_PRE_BAK/"
     if [ "$addon_need_db" -eq 1 ]; then
-        sqlite3 -cmd ".timeout 10000" "$db_p" "PRAGMA wal_checkpoint(TRUNCATE);" >/dev/null 2>&1 || true
-        cp -a "$db_p" "$XUI_PRE_BAK"
+        rm -f "$XUI_PRE_BAK"
+        if ! sqlite3 -cmd ".timeout 10000" "$db_p" ".backup '${XUI_PRE_BAK}'" >/dev/null 2>&1; then
+            sqlite3 -cmd ".timeout 10000" "$db_p" "PRAGMA wal_checkpoint(TRUNCATE);" >/dev/null 2>&1 || true
+            cp -a "$db_p" "$XUI_PRE_BAK"
+        fi
         chmod 0600 "$XUI_PRE_BAK"
     fi
     DB_PATH="$db_p"
@@ -2528,8 +2580,14 @@ EOF_ADDON_SCAN_DB
     fi
 
     # Генерация ML-KEM-768 при создании нового xHTTP инбаунда
+    local addon_need_xhttp_create=0 _xi_chk
+    for _xi_chk in "${NEW_XHTTP_ITEMS[@]:-}"; do
+        if [[ "$_xi_chk" == *"|create" ]]; then
+            addon_need_xhttp_create=1
+        fi
+    done
     local addon_xhttp_dec="none" addon_xhttp_enc="none"
-    if [ "${#NEW_XHTTP_ITEMS[@]}" -gt 0 ] && [ "$addon_need_db" -eq 1 ]; then
+    if [ "$addon_need_xhttp_create" -eq 1 ]; then
         log "Генерация постквантового ключа ML-KEM-768 ($xray_bin vlessenc)..."
         local vl_out vl_pair
         if vl_out=$("$xray_bin" vlessenc 2>&1); then
@@ -2550,7 +2608,12 @@ if chosen:
     enc_m = re.search(r'"encryption"\s*:\s*"(mlkem768[^"]+)"', chosen)
     print(f"{dec_m.group(1) if dec_m else ''}|{enc_m.group(1) if enc_m else ''}")
 else:
-    print("|")
+    pairs = re.findall(r'"decryption"\s*:\s*"(mlkem768[^"]+)"[\s\S]{0,200}?"encryption"\s*:\s*"(mlkem768[^"]+)"', txt)
+    if pairs:
+        best = max(pairs, key=lambda p: len(p[1]))
+        print(f"{best[0]}|{best[1]}")
+    else:
+        print("|")
 EOF_VLESSENC
             )
             addon_xhttp_dec="${vl_pair%%|*}"
@@ -3023,7 +3086,8 @@ m_path = "/etc/nginx/conf.d/01-main.conf"
 with open(m_path, "r", encoding="utf-8") as f:
     mtxt = f.read()
 
-loc_block = f"""    location ^~ {xp_path} {{
+loc_spec = f"location ^~ {xp_path}" if xp_path.endswith("/") else f"location ~ ^{esc_base}(?:/|$)"
+loc_block = f"""    {loc_spec} {{
         if ($xhttp_allow = 0) {{ return 404; }}
         gzip off;
         proxy_http_version 2;
@@ -3076,7 +3140,8 @@ for m_open in re.finditer(r"^server\s*\{", mtxt, re.M):
 if m_srv is None:
     raise RuntimeError(f"Не найден HTTPS server-блок для {t_dom} в 01-main.conf")
 
-if not re.search(rf"location\s+(?:\^~|~)\s+{re.escape(xp_path)}\s*\{{", m_srv[0]):
+dup_re = rf"location\s+(?:\^~\s+{re.escape(xp_path)}|~\s+{re.escape(xp_path)}|~\s+\^{re.escape(esc_base)}\(\?:/\|\$\))\s*\{{"
+if not re.search(dup_re, m_srv[0]):
     mtxt = mtxt[:m_srv[1]] + "\n" + loc_block + mtxt[m_srv[1]:]
     mtmp = m_path + ".tmp"
     with os.fdopen(os.open(mtmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644), "w", encoding="utf-8") as fw:
@@ -3096,10 +3161,12 @@ EOF_ADDON_PATCH_XHTTP_NGX
         restart_ts=$(date +%s)
         systemctl restart x-ui || die "Не удалось перезапустить службу x-ui."
         local xui_ok=0
+        local _addon_bin_dir="${XUI_BIN_DIR:-/usr/local/x-ui/bin}"
+        local _addon_xcfg="${_addon_bin_dir}/config.json"
         for _ in {1..15}; do
-            if systemctl is-active --quiet x-ui && [ -s /usr/local/x-ui/bin/config.json ]; then
+            if systemctl is-active --quiet x-ui && [ -s "$_addon_xcfg" ]; then
                 local c_mt
-                c_mt=$(stat -c %Y /usr/local/x-ui/bin/config.json 2>/dev/null || echo "0")
+                c_mt=$(stat -c %Y "$_addon_xcfg" 2>/dev/null || echo "0")
                 if [ "$c_mt" -ge "$restart_ts" ]; then
                     xui_ok=1
                     break
@@ -3107,9 +3174,9 @@ EOF_ADDON_PATCH_XHTTP_NGX
             fi
             sleep 1
         done
-        [ "$xui_ok" -eq 1 ] || die "3X-UI не обновил /usr/local/x-ui/bin/config.json за 15с после перезапуска (проверьте journalctl -u x-ui)."
-        if [ -f /usr/local/x-ui/bin/config.json ]; then
-            XRAY_LOCATION_ASSET=/usr/local/x-ui/bin "$xray_bin" -test -config /usr/local/x-ui/bin/config.json >/dev/null 2>&1 || \
+        [ "$xui_ok" -eq 1 ] || die "3X-UI не обновил ${_addon_xcfg} за 15с после перезапуска (проверьте journalctl -u x-ui)."
+        if [ -f "$_addon_xcfg" ]; then
+            XRAY_LOCATION_ASSET="$_addon_bin_dir" "$xray_bin" -test -config "$_addon_xcfg" >/dev/null 2>&1 || \
                 die "Ошибка валидации сгенерированного Xray-конфига (xray -test)."
             ok "Ядро Xray перезапущено и прошло xray -test."
         fi
@@ -3218,8 +3285,8 @@ if [ -n "$EXISTING_DB_PATH" ]; then
 
         BACKUP_TAR="/root/backup_before_migration_$(date +%F_%H%M%S).tar.gz"
         MIG_BAK_PATHS=()
-        for _mp in /etc/x-ui /usr/local/x-ui /etc/default/x-ui /etc/systemd/system/x-ui.service /etc/systemd/system/x-ui.service.d /etc/nginx /etc/letsencrypt /etc/ssl/acme /etc/amnezia/amneziawg /etc/myprivatecloud /etc/ufw/before.rules /etc/ufw/before6.rules /opt/AdGuardHome/AdGuardHome.yaml; do
-            if [ -e "$_mp" ]; then
+        for _mp in /etc/x-ui "${XUI_DB_DIR:-/etc/x-ui}" "${XUI_BIN_DIR:-/usr/local/x-ui/bin}" /usr/local/x-ui /etc/default/x-ui /etc/systemd/system/x-ui.service /etc/systemd/system/x-ui.service.d /etc/nginx /etc/letsencrypt /etc/ssl/acme /etc/amnezia/amneziawg /etc/myprivatecloud /etc/ufw/before.rules /etc/ufw/before6.rules /etc/ufw/after.init /usr/local/bin/apply-mss-clamp.sh /etc/sysctl.d/99-hardened-network.conf /opt/AdGuardHome/AdGuardHome.yaml; do
+            if [ -e "$_mp" ] && ! in_array "${_mp#/}" "${MIG_BAK_PATHS[@]:-}"; then
                 MIG_BAK_PATHS+=("${_mp#/}")
             fi
         done
@@ -3346,7 +3413,7 @@ disable_managed_zram() {
 }
 
 setup_disk_swapfile() {
-    local free_root_mb old_swap_mb avail_mb swap_mb root_fstype dd_needed
+    local free_root_mb old_swap_mb avail_mb swap_mb root_fstype dd_needed btrfs_mkswap_ok min_req_mb
     free_root_mb=$(df -Pm / 2>/dev/null | awk 'NR==2 {print $4}' || echo "0")
     old_swap_mb=0
     if [ -f /swapfile ]; then
@@ -3361,7 +3428,11 @@ setup_disk_swapfile() {
     elif [ "$TOTAL_RAM_MB" -lt 750 ] && [ "$avail_mb" -ge 1536 ]; then
         swap_mb=512
     else
-        warn "Недостаточно свободного места на '/' (${avail_mb} MB доступно; требуется >= 2560 MB). Создание /swapfile пропущено."
+        min_req_mb=2560
+        if [ "$TOTAL_RAM_MB" -lt 750 ]; then
+            min_req_mb=1536
+        fi
+        warn "Недостаточно свободного места на '/' (${avail_mb} MB доступно; требуется >= ${min_req_mb} MB). Создание /swapfile пропущено."
         return 1
     fi
 
@@ -3688,18 +3759,32 @@ prompt_choice "Выберите стратегию обновления серв
 if [ "$PRE_UPD_CHOICE" = "1" ] || [ "$PRE_UPD_CHOICE" = "2" ]; then
     if [ "$IS_COMBAT_HOST" -eq 1 ] && [ "$INSTALL_MODE" != "2" ]; then
         BAK_PATHS=()
-        for bp in /etc/x-ui /etc/nginx /etc/letsencrypt /etc/ssl/acme /etc/amnezia/amneziawg /etc/myprivatecloud /etc/ufw/before.rules /opt/AdGuardHome/AdGuardHome.yaml; do
-            if [ -e "$bp" ]; then
+        for bp in /etc/x-ui "${XUI_DB_DIR:-/etc/x-ui}" /etc/nginx /etc/letsencrypt /etc/ssl/acme /etc/amnezia/amneziawg /etc/myprivatecloud /etc/ufw/before.rules /etc/ufw/after.init /opt/AdGuardHome/AdGuardHome.yaml; do
+            if [ -e "$bp" ] && ! in_array "$bp" "${BAK_PATHS[@]:-}"; then
                 BAK_PATHS+=("$bp")
             fi
         done
+        if [ -n "${EXISTING_DB_PATH:-}" ] && [ -f "$EXISTING_DB_PATH" ]; then
+            _preupd_db_snap="${WORK_RUN_DIR}/xui_preupd_snap.db"
+            rm -f "$_preupd_db_snap"
+            if sqlite3 -cmd ".timeout 5000" "$EXISTING_DB_PATH" ".backup '${_preupd_db_snap}'" >/dev/null 2>&1; then
+                chmod 0600 "$_preupd_db_snap" 2>/dev/null || true
+                BAK_PATHS+=("$_preupd_db_snap")
+            fi
+        fi
         if [ "${#BAK_PATHS[@]}" -gt 0 ]; then
             PRE_BAK_TAR="/root/backup_before_preupdate_$(date +%F_%H%M%S).tar.gz"
             log "Создание страховочного архива перед обновлением боевого хоста ($PRE_BAK_TAR)..."
-            tar -czf "$PRE_BAK_TAR" "${BAK_PATHS[@]}" 2>/dev/null || true
-            if [ -f "$PRE_BAK_TAR" ]; then
-                chmod 0600 "$PRE_BAK_TAR" 2>/dev/null || true
+            _pt_rc=0
+            tar -czf "${PRE_BAK_TAR}.tmp" -- "${BAK_PATHS[@]}" 2>/dev/null || _pt_rc=$?
+            if [ "$_pt_rc" -le 1 ] && [ -s "${PRE_BAK_TAR}.tmp" ]; then
+                chmod 0600 "${PRE_BAK_TAR}.tmp" 2>/dev/null || true
+                mv -f "${PRE_BAK_TAR}.tmp" "$PRE_BAK_TAR"
+            else
+                rm -f "${PRE_BAK_TAR}.tmp" 2>/dev/null || true
+                warn "Не удалось создать страховочный архив: $PRE_BAK_TAR"
             fi
+            rm -f "${WORK_RUN_DIR}/xui_preupd_snap.db" 2>/dev/null || true
         fi
     fi
 
@@ -4252,7 +4337,14 @@ if [ "$ENABLE_STEAL" -eq 1 ]; then
         while true; do
             _def_steal_base="${PRIMARY_DOMAIN#www.}"
             [ "${NET_TOPOLOGY:-single}" = "dual_iso" ] && _def_steal_base="${NODE_DOMAIN#www.}"
-            local_def="${DETECTED_STEAL_DOM:-cdn.${_def_steal_base}}"
+            if [ "${#STEAL_PORTS_LIST[@]}" -le 1 ] && [ -n "${DETECTED_STEAL_DOM:-}" ]; then
+                local_def="$DETECTED_STEAL_DOM"
+            else
+                local_def="cdn.${_def_steal_base}"
+                if in_array "$local_def" "${ALL_DOMAINS[@]:-}"; then
+                    local_def=""
+                fi
+            fi
             if [ "$added_count_for_port" -gt 0 ]; then
                 local_def=""
             fi
@@ -4457,6 +4549,10 @@ if [ "$ENABLE_CLASSIC" -eq 1 ]; then
                 warn "    ОШИБКА КОЛЛИЗИИ: '$C_SNI' является вашим локальным доменом (Nginx/Steal). Укажите сторонний глобальный SNI!"
                 continue
             fi
+            if in_array "$C_SNI" "${EXT_SNI_LIST[@]:-}"; then
+                warn "    ОШИБКА КОЛЛИЗИИ: '$C_SNI' уже привязан к Classic REALITY!"
+                continue
+            fi
 
             EXT_SNI_TO_PORT["$C_SNI"]="$PORT_VAL"
             EXT_SNI_LIST+=("$C_SNI")
@@ -4484,6 +4580,8 @@ while true; do
     if [[ "$EXTRA_DOM" =~ ^([a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?\.)+[a-zA-Z]{2,}$ ]]; then
         if in_array "$EXTRA_DOM" "${ALL_DOMAINS[@]:-}"; then
             warn "Домен '$EXTRA_DOM' уже добавлен в очередь сертификации."
+        elif in_array "$EXTRA_DOM" "${EXT_SNI_LIST[@]:-}"; then
+            warn "ОШИБКА КОЛЛИЗИИ: '$EXTRA_DOM' используется как внешний SNI Classic REALITY."
         else
             ALL_DOMAINS+=("$EXTRA_DOM")
             ok "Добавлен в очередь SSL: $EXTRA_DOM"
@@ -4506,7 +4604,7 @@ if [ -n "${EXISTING_DB_PATH:-}" ] && [ -f "$EXISTING_DB_PATH" ]; then
     if validate_port "$DB_AWG3_P"; then DETECTED_AWG_V3_PORT="$DB_AWG3_P"; fi
 fi
 if [ -f /etc/amnezia/amneziawg/awg0.conf ]; then
-    CONF_AWG_P=$(grep -E '^\s*ListenPort\s*=' /etc/amnezia/amneziawg/awg0.conf 2>/dev/null | head -n1 | awk -F= '{print $2}' | tr -d '[:space:]' || echo "")
+    CONF_AWG_P=$(grep -E '^\s*ListenPort\s*=' /etc/amnezia/amneziawg/awg0.conf 2>/dev/null | head -n1 | sed 's/#.*//' | awk -F= '{print $2}' | tr -d '[:space:]' || echo "")
     if validate_port "$CONF_AWG_P"; then DETECTED_NATIVE_AWG_PORT="$CONF_AWG_P"; fi
 fi
 
@@ -4870,7 +4968,7 @@ net.ipv4.udp_rmem_min = 65536
 net.ipv4.udp_wmem_min = 65536
 fs.file-max = 524288
 net.ipv4.tcp_fastopen = 3
-net.netfilter.nf_conntrack_udp_timeout = 30
+net.netfilter.nf_conntrack_udp_timeout = 60
 net.netfilter.nf_conntrack_udp_timeout_stream = 120
 net.ipv4.tcp_notsent_lowat = 16384
 net.ipv4.tcp_mtu_probing = 1
@@ -5017,6 +5115,7 @@ if [ -n "${VPN_GW:-}" ]; then
 else
     ip route replace default dev "${VPN_IF}" src "${VPN_LOCAL_IP}" table 200
 fi
+ip rule add from "${VPN_LOCAL_IP}/32" lookup main suppress_prefixlength 0 priority 950 2>/dev/null || true
 ip rule add from "10.9.0.0/24" lookup main suppress_prefixlength 0 priority 950 2>/dev/null || true
 ip rule add from "10.8.1.0/24" lookup main suppress_prefixlength 0 priority 950 2>/dev/null || true
 ip rule add from "${VPN_LOCAL_IP}/32" lookup 200 priority 1000
@@ -6694,6 +6793,11 @@ EOF_NM_NODNS
                     mv -f /tmp/resolv.conf.agh_bak /etc/resolv.conf
                     chmod 0644 /etc/resolv.conf 2>/dev/null || true
                 fi
+                if [ -s /etc/resolv.conf ] && grep -qE '^\s*nameserver\s+127\.0\.0\.53\b' /etc/resolv.conf 2>/dev/null; then
+                    systemctl enable --now systemd-resolved >/dev/null 2>&1 || true
+                elif [ -s /tmp/resolv.conf.pre_geo_bak.symlink ] && grep -q 'systemd/resolve' /tmp/resolv.conf.pre_geo_bak.symlink 2>/dev/null; then
+                    systemctl enable --now systemd-resolved >/dev/null 2>&1 || true
+                fi
             fi
             rm -f /tmp/resolv.conf.agh_bak /tmp/nsswitch.conf.agh_bak
         else
@@ -7374,7 +7478,7 @@ async function showQr(pubKey, clientName) {
     const title = document.getElementById("qrClientTitle");
     if (!modal || !img || !authenticatedSession) return;
     if (document.activeElement instanceof HTMLElement) lastDialogTrigger = document.activeElement;
-    if (title && clientName) title.innerText = clientName;
+    if (title) title.innerText = clientName || (I18N[activeLang] || I18N.en).qr_modal_title;
 
     try {
         const res = await fetch("/api/v1/myprivatecloud/storage/node/token?key=" + encodeURIComponent(pubKey), {
@@ -8086,7 +8190,7 @@ chmod 0644 /etc/nginx/nginx.conf 2>/dev/null || true
 NGINX_PQ_CURVES_LINE=""
 NGINX_OSSL_VER=$(nginx -V 2>&1 | sed -nE 's/.*(running|built) with OpenSSL ([0-9]+\.[0-9]+\.[0-9]+).*/\2/p' | tail -n1 || true)
 if openssl list -tls-groups 2>/dev/null | grep -qi 'X25519MLKEM768'; then
-    if [ -z "$NGINX_OSSL_VER" ] || dpkg --compare-versions "$NGINX_OSSL_VER" "ge" "3.5.0" 2>/dev/null; then
+    if [ -n "$NGINX_OSSL_VER" ] && dpkg --compare-versions "$NGINX_OSSL_VER" "ge" "3.5.0" 2>/dev/null; then
         NGINX_PQ_CURVES_LINE="    ssl_ecdh_curve X25519MLKEM768:X25519:prime256v1:secp384r1;"
     fi
 fi
@@ -9175,8 +9279,16 @@ if [ "$XUI_DO_INSTALL_PKG" -eq 1 ]; then
 
     [ -f /usr/local/x-ui/x-ui ] && cp -a /usr/local/x-ui/x-ui /usr/local/x-ui/x-ui.pre_upd.bak 2>/dev/null || true
     [ -f /usr/bin/x-ui ] && cp -a /usr/bin/x-ui /usr/bin/x-ui.pre_upd.bak 2>/dev/null || true
-    [ -f /etc/systemd/system/x-ui.service ] && cp -a /etc/systemd/system/x-ui.service /etc/systemd/system/x-ui.service.pre_upd.bak 2>/dev/null || true
-    [ -f /etc/systemd/system/x-ui.service.d/10-xui-sandbox.conf ] && cp -a /etc/systemd/system/x-ui.service.d/10-xui-sandbox.conf /etc/systemd/system/x-ui.service.d/10-xui-sandbox.conf.pre_upd.bak 2>/dev/null || true
+    if [ -f /etc/systemd/system/x-ui.service ]; then
+        cp -a /etc/systemd/system/x-ui.service /etc/systemd/system/x-ui.service.pre_upd.bak 2>/dev/null || true
+    elif [ ! -f /etc/systemd/system/x-ui.service.pre_upd.bak ]; then
+        : > /etc/systemd/system/x-ui.service.pre_upd.absent
+    fi
+    if [ -f /etc/systemd/system/x-ui.service.d/10-xui-sandbox.conf ]; then
+        cp -a /etc/systemd/system/x-ui.service.d/10-xui-sandbox.conf /etc/systemd/system/x-ui.service.d/10-xui-sandbox.conf.pre_upd.bak 2>/dev/null || true
+    elif [ ! -f /etc/systemd/system/x-ui.service.d/10-xui-sandbox.conf.pre_upd.bak ]; then
+        : > /etc/systemd/system/x-ui.service.d/10-xui-sandbox.conf.pre_upd.absent
+    fi
     [ -f /usr/local/libexec/3x-ui-pg-maintenance ] && cp -a /usr/local/libexec/3x-ui-pg-maintenance /usr/local/libexec/3x-ui-pg-maintenance.pre_upd.bak 2>/dev/null || true
 
     cp -f "${XUI_UNPACK_DIR}/x-ui/x-ui" /usr/local/x-ui/x-ui.tmp
@@ -9203,13 +9315,31 @@ if [ "$XUI_DO_INSTALL_PKG" -eq 1 ]; then
     fi
     rm -f /usr/local/x-ui/x-ui.service.debian /usr/local/x-ui/x-ui.service.arch /usr/local/x-ui/x-ui.service.rhel 2>/dev/null || true
 
-    for _gd in geoip.dat geosite.dat; do
-        if [ -f "${XUI_UNPACK_DIR}/x-ui/bin/${_gd}" ]; then
-            cp -f "${XUI_UNPACK_DIR}/x-ui/bin/${_gd}" "${XUI_BIN_DIR:-/usr/local/x-ui/bin}/${_gd}.tmp"
-            chmod 0644 "${XUI_BIN_DIR:-/usr/local/x-ui/bin}/${_gd}.tmp"
-            mv -f "${XUI_BIN_DIR:-/usr/local/x-ui/bin}/${_gd}.tmp" "${XUI_BIN_DIR:-/usr/local/x-ui/bin}/${_gd}"
+    _xui_pkg_bin_dst="${XUI_BIN_DIR:-/usr/local/x-ui/bin}"
+    shopt -s nullglob
+    for _gd_path in "${XUI_UNPACK_DIR}/x-ui/bin/"*.dat; do
+        [ -s "$_gd_path" ] || continue
+        _gd="$(basename "$_gd_path")"
+        _dst_g="${_xui_pkg_bin_dst}/${_gd}"
+        if [ -e "$_dst_g" ] && [ ! -e "${_dst_g}.pre_upd.bak" ]; then
+            cp -a "$_dst_g" "${_dst_g}.pre_upd.bak" 2>/dev/null || true
         fi
+        cp -f "$_gd_path" "${_dst_g}.tmp"
+        chmod 0644 "${_dst_g}.tmp"
+        mv -f "${_dst_g}.tmp" "$_dst_g"
     done
+    for _mtg_path in "${XUI_UNPACK_DIR}/x-ui/bin/"mtg-linux-*; do
+        [ -f "$_mtg_path" ] || continue
+        _mtg_n="$(basename "$_mtg_path")"
+        _dst_m="${_xui_pkg_bin_dst}/${_mtg_n}"
+        if [ -e "$_dst_m" ] && [ ! -e "${_dst_m}.pre_upd.bak" ]; then
+            cp -a "$_dst_m" "${_dst_m}.pre_upd.bak" 2>/dev/null || true
+        fi
+        cp -f "$_mtg_path" "${_dst_m}.tmp"
+        chmod 0755 "${_dst_m}.tmp"
+        mv -f "${_dst_m}.tmp" "$_dst_m"
+    done
+    shopt -u nullglob
 
     if [ ! -f /etc/default/x-ui ]; then
         cat << 'EOF_XUI_DEF' > /etc/default/x-ui.tmp
@@ -9228,13 +9358,12 @@ EOF_XUI_DEF
 fi
 
 mkdir -p /etc/systemd/system/x-ui.service.d
-_rw_paths_str="-${XUI_DB_DIR:-/etc/x-ui} -${XUI_LOG_DIR:-/var/log/x-ui} -${XUI_BIN_DIR:-/usr/local/x-ui/bin} -/usr/local/x-ui -/run/x-ui"
+_rw_paths_str="-${XUI_DB_DIR:-/etc/x-ui} -${XUI_LOG_DIR:-/var/log/x-ui} -${XUI_BIN_DIR:-/usr/local/x-ui/bin} -/usr/local/x-ui -/run/x-ui -/tmp"
 _sysd_ver=$(systemctl --version 2>/dev/null | awk 'NR==1{print $2}' || echo "250")
 cat << EOF_SANDBOX_DROPIN > /etc/systemd/system/x-ui.service.d/10-xui-sandbox.conf.tmp
 # Managed by Hardened Master Engine v4.5.0 (synced with /etc/default/x-ui)
 [Service]
 ReadWritePaths=${_rw_paths_str}
-ReadWriteDirectories=${_rw_paths_str}
 EOF_SANDBOX_DROPIN
 if [[ "$_sysd_ver" =~ ^[0-9]+$ ]] && [ "$_sysd_ver" -ge 239 ]; then
     cat << 'EOF_SYSCALL_FLT' >> /etc/systemd/system/x-ui.service.d/10-xui-sandbox.conf.tmp
@@ -9290,7 +9419,7 @@ if [ "$INSTALL_MODE" = "1" ]; then
     chmod 0700 "$(dirname "$DB_PATH")"
     log "Инициализация чистой эталонной схемы БД (x-ui migrate)..."
     XUI_DB_FOLDER="$(dirname "$DB_PATH")" "$XUI_BIN" migrate
-    if ! "$XUI_BIN" setting -username "${ADMIN_USER}" -password "${ADMIN_PASS}" -webBasePath "${RAW_PATH}" -port "${PANEL_PORT}" >/dev/null 2>&1; then
+    if ! XUI_DB_FOLDER="$(dirname "$DB_PATH")" "$XUI_BIN" setting -username "${ADMIN_USER}" -password "${ADMIN_PASS}" -webBasePath "${RAW_PATH}" -port "${PANEL_PORT}" >/dev/null 2>&1; then
         warn "CLI x-ui setting вернул предупреждение; параметры панели будут синхронизированы напрямую в Stage 1."
     fi
 elif [ "$INSTALL_MODE" = "2" ] && [ -f "$DB_PATH" ]; then
@@ -9434,15 +9563,26 @@ if [ -x "$XRAY_BIN" ]; then
         fi
     fi
     if [ "$KEEP_CURRENT_XRAY" -eq 1 ]; then
-        for _xb_sync in "${XRAY_BIN_NAMES[@]}"; do
-            _xb_dst="${XUI_BIN_DIR:-/usr/local/x-ui/bin}/${_xb_sync}"
-            if [ "$_xb_dst" != "$XRAY_BIN" ]; then
-                _sib_ver=$([ -x "$_xb_dst" ] && "$_xb_dst" version 2>/dev/null | awk 'NR==1 {print $2; exit}' | tr -d 'v\r\n' || echo "")
-                if [ "$_sib_ver" != "$CUR_XRAY_RAW" ]; then
-                    cp -f "$XRAY_BIN" "${_xb_dst}.tmp"
-                    chmod 755 "${_xb_dst}.tmp"
-                    mv -f "${_xb_dst}.tmp" "$_xb_dst"
+        _xb_dir="${XUI_BIN_DIR:-/usr/local/x-ui/bin}"
+        _primary_xb="${XRAY_BIN_NAMES[0]}"
+        _primary_xb_path="${_xb_dir}/${_primary_xb}"
+        if [ "$XRAY_BIN" != "$_primary_xb_path" ]; then
+            if { [ -e "$_primary_xb_path" ] || [ -L "$_primary_xb_path" ]; } && [ ! -e "${_primary_xb_path}.pre_upd.bak" ] && [ ! -L "${_primary_xb_path}.pre_upd.bak" ]; then
+                cp -aP "$_primary_xb_path" "${_primary_xb_path}.pre_upd.bak" 2>/dev/null || true
+            fi
+            cp -f "$XRAY_BIN" "${_primary_xb_path}.tmp"
+            chmod 755 "${_primary_xb_path}.tmp"
+            mv -f "${_primary_xb_path}.tmp" "$_primary_xb_path"
+            XRAY_BIN="$_primary_xb_path"
+        fi
+        for _xb_sync in "${XRAY_BIN_NAMES[@]:1}"; do
+            _xb_dst="${_xb_dir}/${_xb_sync}"
+            if [ ! -L "$_xb_dst" ] || [ "$(readlink "$_xb_dst" 2>/dev/null || echo "")" != "$_primary_xb" ]; then
+                if { [ -e "$_xb_dst" ] || [ -L "$_xb_dst" ]; } && [ ! -e "${_xb_dst}.pre_upd.bak" ] && [ ! -L "${_xb_dst}.pre_upd.bak" ]; then
+                    cp -aP "$_xb_dst" "${_xb_dst}.pre_upd.bak" 2>/dev/null || true
                 fi
+                ln -sfn "$_primary_xb" "${_xb_dst}.tmp"
+                mv -Tf "${_xb_dst}.tmp" "$_xb_dst"
             fi
         done
     fi
@@ -9503,66 +9643,172 @@ with zipfile.ZipFile(zip_path, 'r') as zip_ref:
 EOF_ZIP
     rm -f "$XRAY_ZIP"
 
-    mkdir -p "${XUI_BIN_DIR:-/usr/local/x-ui/bin}"
+    _xb_dir="${XUI_BIN_DIR:-/usr/local/x-ui/bin}"
+    _primary_xb="${XRAY_BIN_NAMES[0]}"
+    _primary_xb_path="${_xb_dir}/${_primary_xb}"
+    mkdir -p "$_xb_dir"
     if [ -f "$XRAY_EXTRACT_DIR/xray" ]; then
-        for bin_name in "${XRAY_BIN_NAMES[@]}"; do
-            cp -f "$XRAY_EXTRACT_DIR/xray" "${XUI_BIN_DIR:-/usr/local/x-ui/bin}/${bin_name}.tmp"
-            chmod 755 "${XUI_BIN_DIR:-/usr/local/x-ui/bin}/${bin_name}.tmp"
-            mv -f "${XUI_BIN_DIR:-/usr/local/x-ui/bin}/${bin_name}.tmp" "${XUI_BIN_DIR:-/usr/local/x-ui/bin}/${bin_name}"
+        if { [ -e "$_primary_xb_path" ] || [ -L "$_primary_xb_path" ]; } && [ ! -e "${_primary_xb_path}.pre_upd.bak" ] && [ ! -L "${_primary_xb_path}.pre_upd.bak" ]; then
+            cp -aP "$_primary_xb_path" "${_primary_xb_path}.pre_upd.bak" 2>/dev/null || true
+        fi
+        cp -f "$XRAY_EXTRACT_DIR/xray" "${_primary_xb_path}.tmp"
+        chmod 755 "${_primary_xb_path}.tmp"
+        mv -f "${_primary_xb_path}.tmp" "$_primary_xb_path"
+        for bin_name in "${XRAY_BIN_NAMES[@]:1}"; do
+            _alias_dst="${_xb_dir}/${bin_name}"
+            if { [ -e "$_alias_dst" ] || [ -L "$_alias_dst" ]; } && [ ! -e "${_alias_dst}.pre_upd.bak" ] && [ ! -L "${_alias_dst}.pre_upd.bak" ]; then
+                cp -aP "$_alias_dst" "${_alias_dst}.pre_upd.bak" 2>/dev/null || true
+            fi
+            ln -sfn "$_primary_xb" "${_alias_dst}.tmp"
+            mv -Tf "${_alias_dst}.tmp" "$_alias_dst"
         done
         for _gf in geoip.dat geosite.dat; do
-            if [ -f "$XRAY_EXTRACT_DIR/${_gf}" ]; then
-                cp -f "$XRAY_EXTRACT_DIR/${_gf}" "${XUI_BIN_DIR:-/usr/local/x-ui/bin}/${_gf}.tmp"
-                chmod 0644 "${XUI_BIN_DIR:-/usr/local/x-ui/bin}/${_gf}.tmp"
-                mv -f "${XUI_BIN_DIR:-/usr/local/x-ui/bin}/${_gf}.tmp" "${XUI_BIN_DIR:-/usr/local/x-ui/bin}/${_gf}"
+            if [ -f "$XRAY_EXTRACT_DIR/${_gf}" ] && [ ! -s "${_xb_dir}/${_gf}" ]; then
+                cp -f "$XRAY_EXTRACT_DIR/${_gf}" "${_xb_dir}/${_gf}.tmp"
+                chmod 0644 "${_xb_dir}/${_gf}.tmp"
+                mv -f "${_xb_dir}/${_gf}.tmp" "${_xb_dir}/${_gf}"
             fi
         done
         rm -rf "$XRAY_EXTRACT_DIR"
-        ok "Ядро Xray ${TARGET_XRAY_VERSION} зафиксировано в ${XUI_BIN_DIR:-/usr/local/x-ui/bin}/."
+        ok "Ядро Xray ${TARGET_XRAY_VERSION} зафиксировано в ${_xb_dir}/${_primary_xb} (алиасы -> symlink)."
     else
         die "Не найден бинарный файл xray!"
     fi
 
     XRAY_BIN=""
-    for _xb_cand in "${XUI_BIN_DIR:-/usr/local/x-ui/bin}/xray" "${XUI_BIN_DIR:-/usr/local/x-ui/bin}/xray-linux-amd64" "${XUI_BIN_DIR:-/usr/local/x-ui/bin}/xray-linux-arm64" "${XUI_BIN_DIR:-/usr/local/x-ui/bin}/xray-linux-arm64-v8a"; do
+    for _xb_cand in "${_xb_dir}/${_primary_xb}" "${_xb_dir}/xray-linux-amd64" "${_xb_dir}/xray-linux-arm64" "${_xb_dir}/xray-linux-arm64-v8a" "${_xb_dir}/xray"; do
         if [ -x "$_xb_cand" ]; then
             XRAY_BIN="$_xb_cand"
             break
         fi
     done
-    XRAY_BIN="${XRAY_BIN:-${XUI_BIN_DIR:-/usr/local/x-ui/bin}/xray}"
+    XRAY_BIN="${XRAY_BIN:-$_primary_xb_path}"
 fi
 
-if [ -f "$DB_PATH" ]; then
-    EXT_GEO_NEEDED=$(sqlite_ro "$DB_PATH" "SELECT value FROM settings WHERE key='xrayTemplateConfig' LIMIT 1;" | grep -oE 'ext:(geosite_RU|geoip_RU)\.dat' | sort -u || true)
-    for geo_ext in $EXT_GEO_NEEDED; do
-        geo_fn="${geo_ext#ext:}"
-        if [ ! -s "${XUI_BIN_DIR:-/usr/local/x-ui/bin}/${geo_fn}" ]; then
-            src_name="geosite.dat"
-            if [[ "$geo_fn" == geoip* ]]; then src_name="geoip.dat"; fi
-            log "Загрузка отсутствующей пользовательской геобазы ${geo_fn} (используется в routing.rules)..."
-            RU_GEO_BASE="https://github.com/runetfreedom/russia-v2ray-rules-dat/releases/latest/download/${src_name}"
-            build_github_urls "$RU_GEO_BASE"
-            RU_GEO_URLS=("${GH_BUILT_URLS[@]}")
-            if download_asset "${XUI_BIN_DIR:-/usr/local/x-ui/bin}/${geo_fn}.tmp" "${RU_GEO_URLS[@]}"; then
-                RU_GEO_SAVED_ORIG="${DOWNLOAD_LAST_ORIGIN:-}"
-                build_github_urls "${RU_GEO_BASE}.sha256sum"
-                RU_GEO_SHA_URLS=("${GH_BUILT_URLS[@]}")
-                DOWNLOAD_LAST_ORIGIN="$RU_GEO_SAVED_ORIG"
-                _geo_sha_rc=0
-                verify_cross_source_checksum "${XUI_BIN_DIR:-/usr/local/x-ui/bin}/${geo_fn}.tmp" "" "sha256sum" "" "${RU_GEO_SHA_URLS[@]}" || _geo_sha_rc=$?
-                if [ "$_geo_sha_rc" -eq 2 ]; then
-                    rm -f "${XUI_BIN_DIR:-/usr/local/x-ui/bin}/${geo_fn}.tmp"
-                    die "ОШИБКА SUPPLY CHAIN: SHA-256 ${geo_fn} не совпал!"
-                fi
-                chmod 0644 "${XUI_BIN_DIR:-/usr/local/x-ui/bin}/${geo_fn}.tmp"
-                mv -f "${XUI_BIN_DIR:-/usr/local/x-ui/bin}/${geo_fn}.tmp" "${XUI_BIN_DIR:-/usr/local/x-ui/bin}/${geo_fn}"
-            else
-                rm -f "${XUI_BIN_DIR:-/usr/local/x-ui/bin}/${geo_fn}.tmp"
-            fi
+GEO_ASSET_DIR="${XUI_BIN_DIR:-/usr/local/x-ui/bin}"
+mkdir -p "$GEO_ASSET_DIR"
+
+_fetch_geofile_verified() {
+    local geo_fn="$1"
+    local repo_owner="$2"
+    local repo_name="$3"
+    local raw_branch="$4"
+    local src_name="$5"
+    local req_flag="${6:-0}"
+    local dst_p="${GEO_ASSET_DIR}/${geo_fn}"
+    local tmp_p="${dst_p}.tmp"
+    local rel_url="https://github.com/${repo_owner}/${repo_name}/releases/latest/download/${src_name}"
+    local -a dl_urls=()
+    local -a sha_urls=()
+    local saved_orig=""
+    local sha_rc=0
+
+    build_github_urls "$rel_url"
+    dl_urls=("${GH_BUILT_URLS[@]}")
+    if [ -n "$raw_branch" ]; then
+        build_raw_cdn_urls "$repo_owner" "$repo_name" "$raw_branch" "$src_name"
+        dl_urls+=("${RAW_BUILT_URLS[@]}")
+    fi
+    rm -f "$tmp_p"
+    log "Загрузка геобазы ${geo_fn} (${repo_owner}/${repo_name})..."
+    if ! download_asset "$tmp_p" "${dl_urls[@]}"; then
+        rm -f "$tmp_p"
+        if [ "$req_flag" -eq 1 ]; then
+            warn "Не удалось загрузить обязательную геобазу ${geo_fn}."
+        else
+            warn "Пропуск дополнительной геобазы ${geo_fn} (источник недоступен)."
         fi
-    done
+        return 1
+    fi
+    saved_orig="${DOWNLOAD_LAST_ORIGIN:-}"
+    build_github_urls "${rel_url}.sha256sum"
+    sha_urls=("${GH_BUILT_URLS[@]}")
+    if [ -n "$raw_branch" ]; then
+        build_raw_cdn_urls "$repo_owner" "$repo_name" "$raw_branch" "${src_name}.sha256sum"
+        sha_urls+=("${RAW_BUILT_URLS[@]}")
+    fi
+    DOWNLOAD_LAST_ORIGIN="$saved_orig"
+    verify_cross_source_checksum "$tmp_p" "" "sha256sum" "" "${sha_urls[@]}" || sha_rc=$?
+    if [ "$sha_rc" -eq 2 ]; then
+        rm -f "$tmp_p"
+        die "ОШИБКА SUPPLY CHAIN: SHA-256 ${geo_fn} не совпал!"
+    elif [ "$sha_rc" -eq 1 ] || [ "$sha_rc" -eq 10 ]; then
+        if [ "$req_flag" -eq 1 ]; then
+            if ! prompt_yes_no "Установить ${geo_fn} без независимой проверки SHA-256 (код ${sha_rc})?" "n"; then
+                rm -f "$tmp_p"
+                return 1
+            fi
+        else
+            warn "Геобаза ${geo_fn} не прошла независимую проверку SHA-256 (код ${sha_rc}); файл пропущен."
+            rm -f "$tmp_p"
+            return 1
+        fi
+    fi
+    if [ -e "$dst_p" ] && [ ! -e "${dst_p}.pre_upd.bak" ]; then
+        cp -a "$dst_p" "${dst_p}.pre_upd.bak" 2>/dev/null || true
+    fi
+    chmod 0644 "$tmp_p"
+    mv -f "$tmp_p" "$dst_p"
+    ok "Геобаза ${geo_fn} установлена в ${GEO_ASSET_DIR}/."
+    return 0
+}
+
+_gs_sz=0
+if [ -s "${GEO_ASSET_DIR}/geosite.dat" ]; then
+    _gs_sz=$(stat -c %s "${GEO_ASSET_DIR}/geosite.dat" 2>/dev/null || echo "0")
 fi
+if [ ! -s "${GEO_ASSET_DIR}/geoip.dat" ]; then
+    _fetch_geofile_verified "geoip.dat" "Loyalsoldier" "v2ray-rules-dat" "release" "geoip.dat" 1 || true
+fi
+if [ ! -s "${GEO_ASSET_DIR}/geosite.dat" ]; then
+    _fetch_geofile_verified "geosite.dat" "Loyalsoldier" "v2ray-rules-dat" "release" "geosite.dat" 1 || true
+elif [ "$_gs_sz" -lt 10485760 ]; then
+    warn "Обнаружен уменьшенный geosite.dat (${_gs_sz} байт, вероятно v2fly из архива Xray вместо Loyalsoldier)."
+    if prompt_yes_no "Заменить geoip.dat и geosite.dat на расширенные сборки Loyalsoldier/v2ray-rules-dat?" "y"; then
+        _fetch_geofile_verified "geoip.dat" "Loyalsoldier" "v2ray-rules-dat" "release" "geoip.dat" 0 || true
+        _fetch_geofile_verified "geosite.dat" "Loyalsoldier" "v2ray-rules-dat" "release" "geosite.dat" 0 || true
+    fi
+fi
+
+EXT_GEO_NEEDED=""
+if [ -f "$DB_PATH" ]; then
+    _mr_geo=""
+    if sqlite_ro "$DB_PATH" "SELECT 1 FROM sqlite_master WHERE type='table' AND name='master_routings' LIMIT 1;" | grep -qx '1'; then
+        _mr_geo=$(sqlite_ro "$DB_PATH" "SELECT * FROM master_routings;" | grep -oE 'ext:(geoip|geosite)_(RU|IR)\.dat' || true)
+    fi
+    EXT_GEO_NEEDED=$( {
+        sqlite_ro "$DB_PATH" "SELECT value FROM settings WHERE key='xrayTemplateConfig' LIMIT 1;" | grep -oE 'ext:(geoip|geosite)_(RU|IR)\.dat' || true
+        printf '%s\n' "$_mr_geo"
+    } | awk 'NF' | sort -u || true )
+fi
+
+for _reg_geo in geoip_RU.dat geosite_RU.dat geoip_IR.dat geosite_IR.dat; do
+    if [ -s "${GEO_ASSET_DIR}/${_reg_geo}" ]; then
+        continue
+    fi
+    _is_req=0
+    if printf '%s\n' "$EXT_GEO_NEEDED" | grep -qx "ext:${_reg_geo}"; then
+        _is_req=1
+    fi
+    if [ "$_is_req" -eq 0 ] && [ "${TOTAL_RAM_MB:-1024}" -lt 1400 ]; then
+        if [ "$_reg_geo" = "geosite_RU.dat" ]; then
+            log "Профиль ОЗУ < 1400 MB: предварительная загрузка ${_reg_geo} (~74-90 MB) пропущена во избежание OOM."
+        fi
+        continue
+    fi
+    if [ "$_is_req" -eq 1 ] && [ "${TOTAL_RAM_MB:-1024}" -lt 1400 ] && [ "$_reg_geo" = "geosite_RU.dat" ]; then
+        warn "В правилах используется ${_reg_geo}, но ОЗУ сервера < 1400 MB (риск OOM-kill в общем cgroup x-ui)."
+    fi
+    _g_src="geosite.dat"
+    if [[ "$_reg_geo" == geoip* ]]; then
+        _g_src="geoip.dat"
+    fi
+    if [[ "$_reg_geo" == *_RU.dat ]]; then
+        _fetch_geofile_verified "$_reg_geo" "runetfreedom" "russia-v2ray-rules-dat" "release" "$_g_src" "$_is_req" || true
+    else
+        _fetch_geofile_verified "$_reg_geo" "FDeghy" "Iran-v2ray-rules" "release" "$_g_src" "$_is_req" || true
+    fi
+done
 
 DETECTED_XUI_VER=$("$XUI_BIN" -v 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n1 || echo "${TARGET_XUI_VERSION#v}")
 DETECTED_XRAY_VER=$("$XRAY_BIN" version 2>/dev/null | awk 'NR==1 {print $2; exit}' | tr -d '\r\n' || echo "${TARGET_XRAY_VERSION}")
@@ -11342,8 +11588,13 @@ if [ -f "$DB_PATH" ]; then
 fi
 
 mkdir -p /etc/systemd/system/x-ui.service.d/
+if [ -f /etc/systemd/system/x-ui.service.d/20-mpc-hardening.conf ] && [ ! -f /etc/systemd/system/x-ui.service.d/20-mpc-hardening.conf.pre_upd.bak ]; then
+    cp -a /etc/systemd/system/x-ui.service.d/20-mpc-hardening.conf /etc/systemd/system/x-ui.service.d/20-mpc-hardening.conf.pre_upd.bak 2>/dev/null || true
+elif [ ! -f /etc/systemd/system/x-ui.service.d/20-mpc-hardening.conf ] && [ ! -f /etc/systemd/system/x-ui.service.d/20-mpc-hardening.conf.pre_upd.bak ]; then
+    : > /etc/systemd/system/x-ui.service.d/20-mpc-hardening.conf.pre_upd.absent
+fi
 rm -f /etc/systemd/system/x-ui.service.d/10-memory-limit.conf /etc/systemd/system/x-ui.service.d/10-memory-limit.conf.tmp
-_xui_rw_extra="-${XUI_DB_DIR:-/etc/x-ui} -${XUI_BIN_DIR:-/usr/local/x-ui/bin} -${XUI_LOG_DIR:-/var/log/x-ui} -/etc/x-ui -/usr/local/x-ui -/run/x-ui -/var/log/x-ui -/proc/sys/net"
+_xui_rw_extra="-${XUI_DB_DIR:-/etc/x-ui} -${XUI_BIN_DIR:-/usr/local/x-ui/bin} -${XUI_LOG_DIR:-/var/log/x-ui} -/etc/x-ui -/usr/local/x-ui -/run/x-ui -/var/log/x-ui -/proc/sys/net -/tmp"
 cat << EOF > /etc/systemd/system/x-ui.service.d/20-mpc-hardening.conf.tmp
 [Service]
 Environment="GOMEMLIMIT=$XUI_GOMEMLIMIT"
@@ -11474,18 +11725,20 @@ EOF_AWG3_RB
     fi
 fi
 
+_p3_bin_dir="${XUI_BIN_DIR:-/usr/local/x-ui/bin}"
+_p3_xcfg="${_p3_bin_dir}/config.json"
 for _ in {1..10}; do
-    if [ -s /usr/local/x-ui/bin/config.json ]; then
-        _cfg_mt=$(stat -c %Y /usr/local/x-ui/bin/config.json 2>/dev/null || echo "0")
+    if [ -s "$_p3_xcfg" ]; then
+        _cfg_mt=$(stat -c %Y "$_p3_xcfg" 2>/dev/null || echo "0")
         [ "$_cfg_mt" -ge "$XUI_RESTART_TS" ] && break
     fi
     sleep 1
 done
-if [ -f /usr/local/x-ui/bin/config.json ]; then
-    if XRAY_LOCATION_ASSET=/usr/local/x-ui/bin "$XRAY_BIN" -test -config /usr/local/x-ui/bin/config.json >/dev/null 2>&1; then
-        ok "Конфигурация ядра Xray (/usr/local/x-ui/bin/config.json) прошла xray -test."
+if [ -f "$_p3_xcfg" ]; then
+    if XRAY_LOCATION_ASSET="$_p3_bin_dir" "$XRAY_BIN" -test -config "$_p3_xcfg" >/dev/null 2>&1; then
+        ok "Конфигурация ядра Xray (${_p3_xcfg}) прошла xray -test."
     else
-        XRAY_LOCATION_ASSET=/usr/local/x-ui/bin "$XRAY_BIN" -test -config /usr/local/x-ui/bin/config.json >&2 || true
+        XRAY_LOCATION_ASSET="$_p3_bin_dir" "$XRAY_BIN" -test -config "$_p3_xcfg" >&2 || true
         die "Ошибка валидации сгенерированного Xray-конфига (xray -test)."
     fi
 fi
@@ -11578,8 +11831,9 @@ EOF_AGH_DROP_NAWG
         systemctl restart AdGuardHome 2>/dev/null || true
     fi
     if [ -f "${DB_PATH:-/etc/x-ui/x-ui.db}" ]; then
-        DB_PATH="${DB_PATH:-/etc/x-ui/x-ui.db}" python3 - << 'EOF_XUI_DROP_NAWG'
-import json, os, sqlite3
+        local _drop_nawg_rc=0
+        DB_PATH="${DB_PATH:-/etc/x-ui/x-ui.db}" python3 - << 'EOF_XUI_DROP_NAWG' || _drop_nawg_rc=$?
+import json, os, sqlite3, sys
 db_p = os.environ["DB_PATH"]
 if os.path.exists(db_p):
     cn = sqlite3.connect(db_p, timeout=30.0)
@@ -11616,8 +11870,11 @@ if os.path.exists(db_p):
     if changed:
         cn.commit()
     cn.close()
+    sys.exit(0 if changed else 2)
 EOF_XUI_DROP_NAWG
-        systemctl restart x-ui 2>/dev/null || true
+        if [ "$_drop_nawg_rc" -eq 0 ]; then
+            systemctl restart x-ui 2>/dev/null || true
+        fi
     fi
     local _awg_f
     for _awg_f in /etc/amnezia/amneziawg/awg0.conf /etc/amnezia/amneziawg/clients.json /root/amneziawg-client.conf; do
@@ -12578,15 +12835,11 @@ def load_clients() -> Dict[str, Any]:
     return clients
 
 def save_clients(clients: Dict[str, Any]) -> None:
-    try:
-        os.makedirs(os.path.dirname(CLIENTS_FILE), exist_ok=True)
-        tmp_p = CLIENTS_FILE + ".tmp"
-        with open(tmp_p, "w", encoding="utf-8") as f:
-            json.dump(clients, f, indent=2)
-        os.chmod(tmp_p, 0o600)
-        os.replace(tmp_p, CLIENTS_FILE)
-    except Exception:
-        pass
+    os.makedirs(os.path.dirname(CLIENTS_FILE), exist_ok=True)
+    tmp_p = CLIENTS_FILE + ".tmp"
+    with os.fdopen(os.open(tmp_p, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
+        json.dump(clients, f, indent=2)
+    os.replace(tmp_p, CLIENTS_FILE)
 
 def remove_peer_from_awg_conf(conf_text: str, pub_key: str) -> str:
     lines = conf_text.splitlines(keepends=True)
@@ -12990,7 +13243,7 @@ sys.path.insert(0, "/usr/local/bin")
 from typing import Optional, Dict, List
 from fastapi import FastAPI, HTTPException, Header, Request, status
 from fastapi.responses import JSONResponse, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 import uvicorn
 
 from myprivatecloud_utils import (
@@ -13011,14 +13264,14 @@ AUTH_FAIL_LOCK = threading.Lock()
 _MAX_FAIL_IPS = 2048
 
 class AuthIn(BaseModel):
-    principal: str
-    secret: str
+    principal: str = Field(max_length=128)
+    secret: str = Field(max_length=256)
 
 class PeerAddIn(BaseModel):
-    name: str
+    name: str = Field(max_length=64)
 
 class PeerRemoveIn(BaseModel):
-    public_key: str
+    public_key: str = Field(max_length=64)
 
 def check_token(authorization: Optional[str]) -> bool:
     if not authorization or not authorization.startswith("Bearer "):
@@ -13262,7 +13515,17 @@ def api_peer_add(data: PeerAddIn, token: Optional[str] = Header(None, alias="Aut
             subprocess.run(["awg", "set", "awg0", "peer", pub, "remove"], capture_output=True)
             raise HTTPException(status_code=500, detail=f"Config write error: {exc}")
         clients[pub] = {"name": name, "private_key": priv, "public_key": pub, "ip": client_ip}
-        save_clients(clients)
+        try:
+            save_clients(clients)
+        except Exception as exc:
+            subprocess.run(["awg", "set", "awg0", "peer", pub, "remove"], capture_output=True)
+            try:
+                with os.fdopen(os.open(tmp_c, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as fw_rb:
+                    fw_rb.write("".join(lines))
+                os.replace(tmp_c, CONF_PATH)
+            except Exception:
+                pass
+            raise HTTPException(status_code=500, detail=f"clients.json write error: {exc}")
     return {"status": "ok", "public_key": pub, "ip": client_ip, "name": name}
 
 @app.post("/api/v1/myprivatecloud/storage/node/remove")
@@ -13347,6 +13610,14 @@ chmod 0644 /usr/local/bin/myprivatecloud_core.py.tmp 2>/dev/null || true
 mv -f /usr/local/bin/myprivatecloud_core.py.tmp /usr/local/bin/myprivatecloud_core.py
 chmod 0755 /usr/local/bin/myprivatecloud_core.py
 
+_mpc_ro_paths="-/etc/nginx/conf.d -/opt/AdGuardHome"
+if [ "${XUI_DB_DIR:-/etc/x-ui}" != "${XUI_BIN_DIR:-/usr/local/x-ui/bin}" ]; then
+    _mpc_ro_paths="-${XUI_BIN_DIR:-/usr/local/x-ui/bin} ${_mpc_ro_paths}"
+fi
+_mpc_rw_paths="-/etc/amnezia/amneziawg -/etc/myprivatecloud -/etc/x-ui"
+if [ "${XUI_DB_DIR:-/etc/x-ui}" != "/etc/x-ui" ]; then
+    _mpc_rw_paths="${_mpc_rw_paths} -${XUI_DB_DIR}"
+fi
 cat << EOF > /etc/systemd/system/myprivatecloud-core.service.tmp
 [Unit]
 Description=My Private Cloud Core Gateway Daemon
@@ -13394,8 +13665,8 @@ SystemCallFilter=~@mount @swap @reboot @module @raw-io @obsolete @debug @cpu-emu
 IPAddressDeny=any
 IPAddressAllow=localhost
 UMask=0077
-ReadOnlyPaths=-/usr/local/x-ui/bin -/etc/nginx/conf.d -/opt/AdGuardHome
-ReadWritePaths=-/etc/amnezia/amneziawg -/etc/myprivatecloud -/etc/x-ui
+ReadOnlyPaths=${_mpc_ro_paths}
+ReadWritePaths=${_mpc_rw_paths}
 LimitNOFILE=1048576
 LimitNPROC=512
 
@@ -13848,9 +14119,10 @@ if [ "${DISABLE_IPV6:-0}" -eq 0 ] && command -v ip6tables >/dev/null 2>&1; then
 while ip6tables -w 5 -t mangle -D FORWARD -j HARDENED_MSS6 2>/dev/null; do :; done
 ip6tables -w 5 -t mangle -F HARDENED_MSS6 2>/dev/null || true
 ip6tables -w 5 -t mangle -X HARDENED_MSS6 2>/dev/null || true
-ip6tables -w 5 -t mangle -N HARDENED_MSS6
-ip6tables -w 5 -t mangle -A HARDENED_MSS6 -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
-ip6tables -w 5 -t mangle -I FORWARD 1 -j HARDENED_MSS6
+if ip6tables -w 5 -t mangle -N HARDENED_MSS6 2>/dev/null; then
+    ip6tables -w 5 -t mangle -A HARDENED_MSS6 -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu 2>/dev/null || true
+    ip6tables -w 5 -t mangle -I FORWARD 1 -j HARDENED_MSS6 2>/dev/null || true
+fi
 EOF_MSS6_TAIL
 fi
 mv -f "${MSS_SCRIPT}.tmp" "$MSS_SCRIPT"
@@ -14073,10 +14345,20 @@ if [ -d /etc/amnezia/amneziawg ]; then
     tar -czf "$BACKUP_DIR/awg_backup_${TS}.tar.gz" -C /etc/amnezia amneziawg 2>/dev/null || true
     log "Конфигурации AmneziaWG (awg0) успешно зарезервированы."
 fi
-for db_cand in /etc/x-ui/x-ui.db /usr/local/x-ui/bin/x-ui.db /etc/x-ui/db/x-ui.db; do
+_auto_db_cands=()
+if [ -f /etc/default/x-ui ]; then
+    _auto_xui_dbf=$(awk -F= '/^[[:space:]]*XUI_DB_FOLDER=/{v=$2; gsub(/[[:space:]"\047]/, "", v); print v; exit}' /etc/default/x-ui 2>/dev/null || echo "")
+    if [ -n "$_auto_xui_dbf" ]; then
+        _auto_db_cands+=("${_auto_xui_dbf}/x-ui.db")
+    fi
+fi
+_auto_db_cands+=("/etc/x-ui/x-ui.db" "/usr/local/x-ui/bin/x-ui.db" "/etc/x-ui/db/x-ui.db")
+for db_cand in "${_auto_db_cands[@]}"; do
     if [ -f "$db_cand" ]; then
-        sqlite3 -cmd ".timeout 5000" "$db_cand" "PRAGMA wal_checkpoint(FULL);" 2>/dev/null || true
-        cp -a "$db_cand" "$BACKUP_DIR/x-ui_backup_${TS}.db" 2>/dev/null || true
+        if ! sqlite3 -cmd ".timeout 5000" "$db_cand" ".backup '${BACKUP_DIR}/x-ui_backup_${TS}.db'" >/dev/null 2>&1; then
+            sqlite3 -cmd ".timeout 5000" "$db_cand" "PRAGMA wal_checkpoint(FULL);" 2>/dev/null || true
+            cp -a "$db_cand" "$BACKUP_DIR/x-ui_backup_${TS}.db" 2>/dev/null || true
+        fi
         chmod 0600 "$BACKUP_DIR/x-ui_backup_${TS}.db" 2>/dev/null || true
         log "База данных 3X-UI ($db_cand) успешно зарезервирована."
         break
@@ -14595,7 +14877,7 @@ echo -e "${WHITE}2. При обновлении ядра или для конт�
 echo -e "${GREEN}=====================================================================${NC}"
 
 ROLLBACK_ACTIVE=0
-rm -f /usr/local/x-ui/x-ui.pre_upd.bak /usr/bin/x-ui.pre_upd.bak /etc/systemd/system/x-ui.service.pre_upd.bak /etc/systemd/system/x-ui.service.d/10-xui-sandbox.conf.pre_upd.bak /usr/local/libexec/3x-ui-pg-maintenance.pre_upd.bak 2>/dev/null || true
+rm -f /usr/local/x-ui/x-ui.pre_upd.bak /usr/bin/x-ui.pre_upd.bak /etc/systemd/system/x-ui.service.pre_upd.bak /etc/systemd/system/x-ui.service.pre_upd.absent /etc/systemd/system/x-ui.service.d/10-xui-sandbox.conf.pre_upd.bak /etc/systemd/system/x-ui.service.d/10-xui-sandbox.conf.pre_upd.absent /etc/systemd/system/x-ui.service.d/20-mpc-hardening.conf.pre_upd.bak /etc/systemd/system/x-ui.service.d/20-mpc-hardening.conf.pre_upd.absent /usr/local/libexec/3x-ui-pg-maintenance.pre_upd.bak "${XUI_BIN_DIR:-/usr/local/x-ui/bin}"/xray*.pre_upd.bak "${XUI_BIN_DIR:-/usr/local/x-ui/bin}"/*.dat.pre_upd.bak "${XUI_BIN_DIR:-/usr/local/x-ui/bin}"/mtg-linux-*.pre_upd.bak 2>/dev/null || true
 rm -rf "${NGINX_PRE_BAK:-}" "${XUI_PRE_BAK:-}" 2>/dev/null || true
 
 echo
@@ -16937,8 +17219,10 @@ def run_remote_checks(cfg: Cfg) -> List[Check]:
 def run_local_checks(cfg: Cfg) -> List[Check]:
     items: List[Check] = []
 
-    xb_cands = [os.path.join(cfg.xui_bin, n) for n in ("xray", "xray-linux-amd64", "xray-linux-arm64", "xray-linux-arm64-v8a")] + ["/usr/local/x-ui/bin/xray", "/usr/local/x-ui/bin/xray-linux-amd64", "/usr/local/x-ui/bin/xray-linux-arm64", "/usr/local/x-ui/bin/xray-linux-arm64-v8a"]
-    xb = next((p for p in xb_cands if os.path.exists(p)), os.path.join(cfg.xui_bin, "xray"))
+    _m_arch = os.uname().machine.lower()
+    _arch_names = ("xray-linux-arm64", "xray-linux-arm64-v8a", "xray") if _m_arch in ("aarch64", "arm64") else ("xray-linux-amd64", "xray")
+    xb_cands = [os.path.join(cfg.xui_bin, n) for n in _arch_names] + [os.path.join("/usr/local/x-ui/bin", n) for n in _arch_names]
+    xb = next((p for p in xb_cands if os.path.exists(p)), os.path.join(cfg.xui_bin, _arch_names[0]))
     xray_ver_str = "unknown"
     if os.path.exists(xb):
         rc_xv, out_xv, _ = cmd([xb, "version"], 4)
@@ -16946,6 +17230,13 @@ def run_local_checks(cfg: Cfg) -> List[Check]:
             m_xv = re.search(r"\b(\d+\.\d+\.\d+)\b", out_xv.splitlines()[0])
             if m_xv:
                 xray_ver_str = m_xv.group(1)
+    stale_alias_note = ""
+    _xray_alias = os.path.join(cfg.xui_bin, "xray")
+    if os.path.exists(_xray_alias) and not os.path.islink(_xray_alias) and os.path.realpath(_xray_alias) != os.path.realpath(xb):
+        rc_xa, out_xa, _ = cmd([_xray_alias, "version"], 4)
+        m_xa = re.search(r"\b(\d+\.\d+\.\d+)\b", out_xa.splitlines()[0]) if (rc_xa == 0 and out_xa) else None
+        if m_xa and m_xa.group(1) != xray_ver_str:
+            stale_alias_note = f"; расхождение копии xray={m_xa.group(1)} (замените на симлинк -> {os.path.basename(xb)})"
 
     xv_t = parse_semver(xray_ver_str)
     xv_ok = xv_t is not None and xv_t >= (26, 10, 31)
@@ -16956,9 +17247,9 @@ def run_local_checks(cfg: Cfg) -> List[Check]:
             "L1. Стек Nginx 1.31.11+ & Xray v26.12.22",
             "Актуальность версии Xray-core (PQ, Go MPTCP surface для CVE-2026-98432, 3X-UI v3.13 sync)",
             "CRITICAL" if (xv_t is not None and xv_t < (26, 10, 31)) else "LOW",
-            "FAIL" if (xv_t is not None and not xv_ok) else ("WARN" if not xv_latest else "PASS"),
-            f"Xray-core v{xray_ver_str} ({'актуален >= v26.12.22' if xv_latest else ('OK, рекомендуется >= v26.12.22 под 3X-UI v3.13.0' if xv_ok else 'устаревший релиз; CVE-2026-98432 — баг ядра Linux, требуется обновление ядра и net.mptcp.enabled=0!')})",
-            "Обновите Xray-core до >= v26.12.22" if not xv_latest else "",
+            "FAIL" if (xv_t is not None and not xv_ok) else ("WARN" if (not xv_latest or stale_alias_note) else "PASS"),
+            f"Xray-core v{xray_ver_str} [{os.path.basename(xb)}] ({'актуален >= v26.12.22' if xv_latest else ('OK, рекомендуется >= v26.12.22 под 3X-UI v3.13.0' if xv_ok else 'устаревший релиз; CVE-2026-98432 — баг ядра Linux, требуется обновление ядра и net.mptcp.enabled=0!')}){stale_alias_note}",
+            "Обновите Xray-core до >= v26.12.22 и свяжите алиас xray симлинком" if (not xv_latest or stale_alias_note) else "",
             pub_title="Актуальность ядра Xray-core (>= v26.12.22)",
         )
     )
@@ -17179,15 +17470,30 @@ def run_local_checks(cfg: Cfg) -> List[Check]:
         if os.path.exists(xb)
         else (-1, "", "нет xray")
     )
-    geo_ok = os.path.exists(os.path.join(cfg.xui_bin, "geoip.dat")) and os.path.exists(os.path.join(cfg.xui_bin, "geosite.dat"))
+    _gs_path = os.path.join(cfg.xui_bin, "geosite.dat")
+    _gi_path = os.path.join(cfg.xui_bin, "geoip.dat")
+    geo_ok = os.path.isfile(_gi_path) and os.path.isfile(_gs_path)
+    _geo_notes: List[str] = []
+    if os.path.isfile(_gs_path):
+        _gs_mb = os.path.getsize(_gs_path) / (1024 * 1024)
+        if _gs_mb < 10.0:
+            _geo_notes.append(f"geosite.dat={_gs_mb:.1f}MB(вероятно_v2fly_вместо_Loyalsoldier)")
+    _mem_tot_mb = 1024
+    _mm_g = re.search(r"^MemTotal:\s+(\d+)\s+kB", read_text_safe("/proc/meminfo"), re.M)
+    if _mm_g:
+        _mem_tot_mb = int(_mm_g.group(1)) // 1024
+    _miss_reg = [fn for fn in ("geoip_RU.dat", "geosite_RU.dat", "geoip_IR.dat", "geosite_IR.dat") if not os.path.isfile(os.path.join(cfg.xui_bin, fn))]
+    if _miss_reg and _mem_tot_mb >= 1400:
+        _geo_notes.append(f"missing_regional={_miss_reg}")
     items.append(
         Check(
             "L1-03",
             "L1. Стек Nginx 1.31.11+ & Xray v26.12.22",
             "Nginx H2 Proxy, xray -test и геобазы",
             "HIGH",
-            "FAIL" if (ng_err or rc_xt != 0) else ("WARN" if not geo_ok else "PASS"),
-            f"nginx_err={ng_err}, xray_rc={rc_xt} ({e_xt.strip()}), geo_ok={geo_ok}",
+            "FAIL" if (ng_err or rc_xt != 0) else ("WARN" if (not geo_ok or _geo_notes) else "PASS"),
+            f"nginx_err={ng_err}, xray_rc={rc_xt} ({e_xt.strip()}), geo_ok={geo_ok}" + (f", notes={_geo_notes}" if _geo_notes else ""),
+            "Сохраните Loyalsoldier и региональные *.dat из архива 3X-UI" if (not geo_ok or _geo_notes) else "",
             pub_title="Nginx H2 Proxy, xray -test и геобазы",
         )
     )
@@ -17706,7 +18012,7 @@ def run_local_checks(cfg: Cfg) -> List[Check]:
         )
     )
 
-    rc_xu, out_xu, _ = cmd(["systemctl", "show", "x-ui.service", "-p", "ProtectHome", "-p", "PrivateTmp", "-p", "ReadWritePaths"], 4)
+    rc_xu, out_xu, _ = cmd(["systemctl", "show", "x-ui.service", "-p", "ProtectSystem", "-p", "ProtectHome", "-p", "PrivateTmp", "-p", "ReadWritePaths"], 4)
     if rc_xu == 0 and out_xu:
         xp_map: Dict[str, str] = {}
         for ln in out_xu.splitlines():
@@ -17728,6 +18034,8 @@ def run_local_checks(cfg: Cfg) -> List[Check]:
                     if dfv and dfv not in req_rw:
                         req_rw.append(dfv)
         rwp_tokens = {tok.lstrip("-") for tok in rwp.split()}
+        if xp_map.get("ProtectSystem") == "strict" and "/tmp" not in rwp_tokens:
+            xui_sb_issues.append("no_rw:/tmp(ломает_xray_web_updater)")
         for rp in req_rw:
             if rp not in rwp_tokens:
                 xui_sb_issues.append(f"no_rw:{rp}")
@@ -17735,10 +18043,10 @@ def run_local_checks(cfg: Cfg) -> List[Check]:
             Check(
                 "L4-04",
                 "L4. Политика Zero-Log, FHS & Systemd Sandboxing",
-                "Паритет x-ui.service и /etc/default/x-ui (ProtectHome/PrivateTmp/ReadWritePaths)",
+                "Паритет x-ui.service и /etc/default/x-ui (ProtectSystem/ProtectHome/PrivateTmp/ReadWritePaths)",
                 "MEDIUM",
                 "WARN" if xui_sb_issues else "PASS",
-                f"Отклонения: {xui_sb_issues}" if xui_sb_issues else "ProtectHome=read-only, PrivateTmp=no, все XUI_* каталоги и /proc/sys/net в ReadWritePaths.",
+                f"Отклонения: {xui_sb_issues}" if xui_sb_issues else f"ProtectSystem={xp_map.get('ProtectSystem')}, ProtectHome=read-only, PrivateTmp=no, /tmp, XUI_* и /proc/sys/net в ReadWritePaths.",
                 "Приведите /etc/systemd/system/x-ui.service.d/ к профилю 20-mpc-hardening.conf" if xui_sb_issues else "",
                 pub_title="Паритет x-ui.service и /etc/default/x-ui",
             )
