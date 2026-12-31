@@ -293,7 +293,9 @@ systemctl --failed --no-pager && \
 ```bash
 # Основной интерактивный запуск (Clean / Safe Migration / Add-On)
 bash <(curl -fsSL https://raw.githubusercontent.com/Itman75/Nginx-L4-Stream-Router-Mask-for-3x-ui/main/install.sh)
+```
 
+```bash
 # Локальный запуск с CLI-флагами Add-On режима (на уже развёрнутом сервере)
 bash /root/install.sh --add-reality
 bash /root/install.sh --add-xhttp
