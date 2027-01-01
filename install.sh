@@ -9,10 +9,10 @@
 set -Eeuo pipefail
 IFS=$'\n\t'
 umask 077
-# PATCH_ADDON_DECOY_V45_0_APPLIED
-# PATCH_AUDIT_V45_2_APPLIED
-# PATCH_V45_1_TARGETED_APPLIED
 # PATCH_AUDIT_V45_3_APPLIED
+# PATCH_SSO_EXCHANGE_BCRYPT_V45_4_APPLIED
+# PATCH_UPGRADE_UTILS_GEO_V45_5_APPLIED
+# PATCH_POLISH_HARDENING_V45_6_APPLIED
 
 ADDON_REQ_REALITY=0
 ADDON_REQ_XHTTP=0
@@ -65,6 +65,7 @@ die()  { DIE_PRINTED=1; echo -e "${RED}[X] $* (строка: ${BASH_LINENO[0]:-?
 
 ROLLBACK_ACTIVE=0
 NGINX_PKG_REMOVED=0
+NGINX_TEMP_HELD=0
 SCRIPT_SELF_PATH=$(readlink -f "${BASH_SOURCE[0]:-$0}" 2>/dev/null || printf '%s' "${BASH_SOURCE[0]:-$0}")
 if [ -z "$SCRIPT_SELF_PATH" ] || [ "$SCRIPT_SELF_PATH" = "bash" ] || [ "$SCRIPT_SELF_PATH" = "-bash" ] || [ ! -f "$SCRIPT_SELF_PATH" ]; then
     SCRIPT_SELF_PATH="/root/install.sh"
@@ -80,6 +81,10 @@ XUI_PRE_BAK="${WORK_RUN_DIR}/xui_pre_phase3.db"
 cleanup() {
     local exit_code=${2:-$?}
     trap - ERR EXIT INT TERM
+    if [ "${NGINX_TEMP_HELD:-0}" -eq 1 ]; then
+        apt-mark unhold nginx >/dev/null 2>&1 || true
+        NGINX_TEMP_HELD=0
+    fi
     if [ "$exit_code" -ne 0 ] && [ "${ROLLBACK_ACTIVE:-0}" -eq 1 ]; then
         echo -e "\n${YELLOW}[!] Обнаружен сбой. Выполняется автоматический откат из временных снимков...${NC}" >&2
         if [ -d "${NGINX_PRE_BAK:-}" ]; then
@@ -180,7 +185,7 @@ clear 2>/dev/null || true
 echo -e "${CYAN}=====================================================================${NC}"
 echo -e "${GREEN}  Hardened Master Engine v4.5.0 (Universal Single/Dual-IP + Add-On Mode)   ${NC}"
 echo -e "${CYAN}   Clean Setup / Safe Migration / Add-On Mode + Nginx L4            ${NC}"
-echo -e "${WHITE}  3X-UI v3.13.0 + Xray Core v26.12.22 + Nginx 1.31.11+ + ML-KEM-768    ${NC}"
+echo -e "${WHITE}  3X-UI v3.13.5 + Xray Core v26.12.22 + Nginx 1.31.11+ + ML-KEM-768    ${NC}"
 echo -e "${WHITE}  UDP Defaults: Hy2 (:40443), AWG Native (:41443), AWG v3 (:42443)       ${NC}"
 echo -e "${WHITE}  Stealth SSO Hub: MyPrivateCloud In-Memory Portal (3X-UI / AWG / AGH)   ${NC}"
 echo -e "${WHITE}  Ingress Shield: Zero-SNI + Port 80 444 Drop + Live Fallback 9443   ${NC}"
@@ -3806,7 +3811,8 @@ if [ "$PRE_UPD_CHOICE" = "1" ] || [ "$PRE_UPD_CHOICE" = "2" ]; then
         DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get -o DPkg::Lock::Timeout=120 full-upgrade -y -q \
             -o Dpkg::Options::="--force-confdef" \
             -o Dpkg::Options::="--force-confold"
-        apt-get autoremove --purge -y -q
+        wait_for_apt_lock
+        apt-get -o DPkg::Lock::Timeout=120 autoremove --purge -y -q
         apt-get clean -q
         PRE_UPGRADE_DONE=1
         if [ -f /var/run/reboot-required ]; then
@@ -3854,6 +3860,15 @@ if [ "$PRE_UPD_CHOICE" = "1" ] || [ "$PRE_UPD_CHOICE" = "2" ]; then
                 DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get -o DPkg::Lock::Timeout=120 install -y -q linux-headers-arm64 2>/dev/null || true
             fi
         fi
+        NGINX_WAS_HELD=0
+        NGINX_TEMP_HELD=0
+        if apt-mark showhold 2>/dev/null | grep -qx 'nginx'; then
+            NGINX_WAS_HELD=1
+        elif dpkg -s nginx >/dev/null 2>&1; then
+            if apt-mark hold nginx >/dev/null 2>&1; then
+                NGINX_TEMP_HELD=1
+            fi
+        fi
         if ! DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get -o DPkg::Lock::Timeout=120 upgrade --with-new-pkgs -y -q \
             -o Dpkg::Options::="--force-confdef" \
             -o Dpkg::Options::="--force-confold"; then
@@ -3864,7 +3879,59 @@ if [ "$PRE_UPD_CHOICE" = "1" ] || [ "$PRE_UPD_CHOICE" = "2" ]; then
                 -o Dpkg::Options::="--force-confdef" \
                 -o Dpkg::Options::="--force-confold" || die "Не удалось завершить безопасное обновление боевого сервера."
         fi
-        apt-get autoclean -y -q
+        if [ "${NGINX_TEMP_HELD:-0}" -eq 1 ]; then
+            apt-mark unhold nginx >/dev/null 2>&1 || true
+            NGINX_TEMP_HELD=0
+        fi
+        if [ "${NGINX_WAS_HELD:-0}" -eq 0 ] && dpkg -s nginx >/dev/null 2>&1; then
+            NGINX_CAND=$(apt-cache policy nginx 2>/dev/null | awk '/Candidate:/{print $2; exit}' || echo "")
+            NGINX_INST=$(apt-cache policy nginx 2>/dev/null | awk '/Installed:/{print $2; exit}' || echo "")
+            if [ -n "$NGINX_CAND" ] && [ "$NGINX_CAND" != "(none)" ] && [ -n "$NGINX_INST" ] && [ "$NGINX_INST" != "(none)" ] && [ "$NGINX_CAND" != "$NGINX_INST" ]; then
+                _ngx_ts=$(date +%F_%H%M%S)
+                _ngx_bak_wrap=$(mktemp -d /root/nginx_pre_safeupd.XXXXXX)
+                chmod 0700 "$_ngx_bak_wrap"
+                cp -a /etc/nginx "${_ngx_bak_wrap}/nginx"
+                log "Безопасное обновление Nginx (${NGINX_INST} -> ${NGINX_CAND}) с бэкапом в ${_ngx_bak_wrap}/nginx..."
+                wait_for_apt_lock
+                if DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get -o DPkg::Lock::Timeout=120 install -y -q --only-upgrade \
+                    -o Dpkg::Options::="--force-confdef" \
+                    -o Dpkg::Options::="--force-confold" nginx; then
+                    if command -v nginx >/dev/null 2>&1 && nginx -t >/dev/null 2>&1; then
+                        if systemctl is-active --quiet nginx 2>/dev/null; then
+                            _ngx_mpid=$(systemctl show nginx -p ExecMainPID --value 2>/dev/null || echo "0")
+                            if [[ "$_ngx_mpid" =~ ^[0-9]+$ ]] && [ "$_ngx_mpid" -gt 1 ] && readlink "/proc/${_ngx_mpid}/exe" 2>/dev/null | grep -q ' (deleted)$'; then
+                                log "Процесс Nginx (PID ${_ngx_mpid}) удерживает старый бинарник; выполняется systemctl restart nginx..."
+                                systemctl restart nginx 2>/dev/null || true
+                            else
+                                systemctl reload nginx 2>/dev/null || true
+                            fi
+                        fi
+                        rm -rf "$_ngx_bak_wrap"
+                        ok "Nginx безопасно обновлён до ${NGINX_CAND} (nginx -t PASS)."
+                    else
+                        warn "КРИТИЧНО: nginx -t провалился после обновления до ${NGINX_CAND}! Выполняется откат /etc/nginx..."
+                        mv -f /etc/nginx "/etc/nginx.failed_${_ngx_ts}" 2>/dev/null || true
+                        cp -a "${_ngx_bak_wrap}/nginx" /etc/nginx
+                        if command -v nginx >/dev/null 2>&1 && nginx -t >/dev/null 2>&1; then
+                            if systemctl is-active --quiet nginx 2>/dev/null; then
+                                systemctl reload nginx 2>/dev/null || true
+                            fi
+                            warn "Конфигурация /etc/nginx восстановлена (nginx -t PASS). Перезагрузка и дальнейший деплой остановлены."
+                        fi
+                        die "Откат Nginx выполнен после сбоя nginx -t на версии ${NGINX_CAND} (артефакты: ${_ngx_bak_wrap}/nginx, /etc/nginx.failed_${_ngx_ts})."
+                    fi
+                else
+                    warn "Не удалось обновить пакет nginx (${NGINX_INST} -> ${NGINX_CAND}); проверяю целостность текущей конфигурации..."
+                    if command -v nginx >/dev/null 2>&1 && nginx -t >/dev/null 2>&1; then
+                        rm -rf "$_ngx_bak_wrap"
+                    else
+                        warn "Текущий /etc/nginx повреждён; бэкап сохранён в ${_ngx_bak_wrap}/nginx."
+                    fi
+                fi
+            fi
+        fi
+        wait_for_apt_lock
+        apt-get -o DPkg::Lock::Timeout=120 autoclean -y -q
         patch_amnezia_dkms_kernel_compat
         if dpkg -s amneziawg-dkms >/dev/null 2>&1 && dpkg -l amneziawg-dkms 2>/dev/null | grep -qE '^i[UHRF]|^r[cF]'; then
             dpkg --configure -a || true
@@ -3900,37 +3967,71 @@ fi
 
 echo
 echo -e "${WHITE}${BOLD}--- НАБОР СИСТЕМНЫХ И ДИАГНОСТИЧЕСКИХ УТИЛИТ ---${NC}"
-echo -e "  1) ${GREEN}Вариант 1 — Базовый набор${NC} (curl, jq, sqlite3, shellcheck, mtr-tiny, tcpdump, iperf3, btop, iftop, tmux, ncdu)"
-echo -e "  2) ${GREEN}Вариант 2 — Базовый + сборка модулей ядра (amneziawg-dkms)${NC} (+ build-essential, git, dkms)"
+echo -e "  1) ${GREEN}Вариант 1 — Базовый набор${NC} (curl, jq, sqlite3, python3-bcrypt, openssl, gawk, shellcheck, mtr-tiny, tcpdump, iperf3, btop, iftop, tmux, ncdu, htop)"
+echo -e "  2) ${GREEN}Вариант 2 — Базовый + сборка модулей ядра (amneziawg-dkms)${NC} (+ build-essential, git, dkms, wireguard-tools, libmnl-dev, make, gcc, pkgconf, linux-headers)"
 echo -e "  3) ${CYAN}Пропустить${NC} установку дополнительных утилит"
 prompt_choice "Выберите набор утилит для установки" "$DEFAULT_PRE_UTILS" PRE_UTILS_CHOICE "1" "2" "3"
 
 if [ "$PRE_UTILS_CHOICE" = "1" ] || [ "$PRE_UTILS_CHOICE" = "2" ]; then
     wait_for_apt_lock
+    dpkg --configure -a >/dev/null 2>&1 || true
     if [ "$PRE_UPGRADE_DONE" -eq 0 ]; then
         DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get -o DPkg::Lock::Timeout=120 update -q || true
     fi
     PRE_UTIL_BASE=(
         curl ca-certificates gnupg unzip psmisc jq sqlite3 python3
-        bind9-dnsutils iproute2 mtr-tiny tcpdump iperf3 iftop tmux ncdu
+        python3-bcrypt openssl gawk bind9-dnsutils iproute2
+        mtr-tiny tcpdump iperf3 iftop tmux ncdu
     )
     PRE_UTIL_OPT=(btop shellcheck htop)
     PRE_UTIL_FULL=("${PRE_UTIL_BASE[@]}" "${PRE_UTIL_OPT[@]}")
     if [ "$PRE_UTILS_CHOICE" = "2" ]; then
-        PRE_UTIL_FULL+=(build-essential git dkms)
+        PRE_UTIL_FULL+=(build-essential git dkms wireguard-tools libmnl-dev make gcc pkgconf)
     fi
 
     log "Установка выбранного набора утилит..."
     if ! DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get -o DPkg::Lock::Timeout=120 install -y --no-install-recommends -q "${PRE_UTIL_FULL[@]}"; then
-        warn "Единый пакетный запрос не прошёл (возможна недоступность btop/shellcheck в текущем репо). Выполняется резервная установка..."
+        warn "Единый пакетный запрос не прошёл (возможна недоступность btop/shellcheck/htop/pkgconf в текущем репо). Выполняется резервная установка..."
+        wait_for_apt_lock
         PRE_UTIL_FALLBACK=("${PRE_UTIL_BASE[@]}")
         if [ "$PRE_UTILS_CHOICE" = "2" ]; then
-            PRE_UTIL_FALLBACK+=(build-essential git dkms)
+            PRE_UTIL_FALLBACK+=(build-essential git dkms wireguard-tools libmnl-dev make gcc)
         fi
         DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get -o DPkg::Lock::Timeout=120 install -y --no-install-recommends -q "${PRE_UTIL_FALLBACK[@]}" || warn "Часть базовых утилит не установлена."
+        if [ "$PRE_UTILS_CHOICE" = "2" ]; then
+            DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get -o DPkg::Lock::Timeout=120 install -y --no-install-recommends -q pkgconf 2>/dev/null || \
+                DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get -o DPkg::Lock::Timeout=120 install -y --no-install-recommends -q pkg-config 2>/dev/null || true
+        fi
         for opt_pkg in "${PRE_UTIL_OPT[@]}"; do
             DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get -o DPkg::Lock::Timeout=120 install -y --no-install-recommends -q "$opt_pkg" 2>/dev/null || true
         done
+    fi
+    if [ "$PRE_UTILS_CHOICE" = "2" ]; then
+        if [ "$VIRT_TYPE" != "lxc" ] && [ "$VIRT_TYPE" != "openvz" ] && [ "$VIRT_TYPE" != "docker" ]; then
+            _u_krel=$(uname -r)
+            _u_khdr="linux-headers-amd64"
+            if [ "$OS_ID" = "ubuntu" ]; then
+                _u_khdr="linux-headers-generic"
+            elif [ "$(uname -m)" = "aarch64" ] || [ "$(uname -m)" = "arm64" ]; then
+                if [[ "$_u_krel" == *"-cloud-arm64" ]]; then
+                    _u_khdr="linux-headers-cloud-arm64"
+                else
+                    _u_khdr="linux-headers-arm64"
+                fi
+            elif [[ "$_u_krel" == *"-cloud-amd64" ]]; then
+                _u_khdr="linux-headers-cloud-amd64"
+            fi
+            DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get -o DPkg::Lock::Timeout=120 install -y --no-install-recommends -q "linux-headers-${_u_krel}" 2>/dev/null || true
+            if [ "$OS_ID" = "ubuntu" ]; then
+                _u_hwe_img=$(dpkg-query -W -f='${Package} ${Status}\n' 'linux-image-generic-hwe-*' 2>/dev/null | awk '/install ok installed/{print $1}' | sort -Vr | head -n1 || true)
+                if [ -n "$_u_hwe_img" ]; then
+                    DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get -o DPkg::Lock::Timeout=120 install -y --no-install-recommends -q "${_u_hwe_img/linux-image-/linux-headers-}" 2>/dev/null || true
+                fi
+            fi
+            DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get -o DPkg::Lock::Timeout=120 install -y --no-install-recommends -q "$_u_khdr" 2>/dev/null || true
+        else
+            warn "Контейнерная среда (${VIRT_TYPE}): установка linux-headers пропущена."
+        fi
     fi
     PRE_UTILS_DONE=1
     ok "Набор системных утилит установлен."
@@ -7294,15 +7395,15 @@ function renderAdminHub(services) {
     if (modalDesc) modalDesc.innerText = dict.hub_desc;
 
     let aghCard = "";
-    if (services.agh_enabled && services.agh_url) {
+    if (services.agh_enabled) {
         aghCard = `
-            <a href="${escapeHtml(services.agh_url)}" target="_blank" rel="noopener noreferrer" class="hub-card">
+            <div class="hub-card" role="button" tabindex="0" data-action="open-agh">
                 <div class="hub-info">
                     <h4>${dict.hub_agh_title}</h4>
                     <p>${dict.hub_agh_desc}</p>
                 </div>
                 <div class="hub-arrow">&rarr;</div>
-            </a>
+            </div>
         `;
     }
 
@@ -7636,12 +7737,46 @@ async function handleCloudAuth(e) {
     }
 }
 
+async function openAdGuardHub() {
+    if (!authenticatedSession || !authenticatedSession.token) return;
+    const dict = I18N[activeLang] || I18N.en;
+    const win = window.open("", "_blank");
+    if (win) {
+        try { win.opener = null; } catch (_) {}
+    }
+    try {
+        const res = await fetch("/api/v1/myprivatecloud/agh-ticket", {
+            method: "POST",
+            headers: { "Authorization": "Bearer " + authenticatedSession.token }
+        });
+        if (!res.ok) {
+            const errD = await res.json().catch(() => ({}));
+            throw new Error(errD.detail || ("HTTP " + res.status));
+        }
+        const data = await res.json();
+        if (!data || typeof data.url !== "string" || !data.url.startsWith("https://")) {
+            throw new Error(dict.toast_err_conn);
+        }
+        if (win && !win.closed) {
+            win.location.replace(data.url);
+        } else {
+            window.location.assign(data.url);
+        }
+    } catch (err) {
+        if (win && !win.closed) {
+            try { win.close(); } catch (_) {}
+        }
+        showToast(dict.toast_err_conn, err?.message || "");
+    }
+}
+
 document.addEventListener("click", (e) => {
     const el = e.target.closest("[data-action]");
     if (!el) return;
     const act = el.dataset.action;
 
     if (act === "open-nodes") openNodeManager();
+    if (act === "open-agh") openAdGuardHub();
     if (act === "back-to-hub" && authenticatedSession?.services) renderAdminHub(authenticatedSession.services);
     if (act === "add-peer") promptAddPeer();
     if (act === "show-qr") { const r = el.closest("tr"); const cName = r ? r.querySelector("strong")?.innerText : ""; showQr(el.dataset.key, cName); }
@@ -7828,7 +7963,7 @@ cat << EOF > /var/www/html/index.html.tmp
     </div>
 
     <footer>&copy; 2026 My Private Cloud</footer>
-    <script src="/assets/js/myprivatecloud.js?v=2026" defer></script>
+    <script src="/assets/js/myprivatecloud.js?v=2026-454" defer></script>
 </body>
 </html>
 EOF
@@ -8980,18 +9115,27 @@ if [ "${ENABLE_AGH:-0}" -eq 1 ] && [ -n "$AGH_CERT_DIR" ] && [ -f "${AGH_CERT_DI
     AGH_SOCK_PATH="/dev/shm/nginx-http.sock"
     [ "${NET_TOPOLOGY:-single}" = "dual_iso" ] && AGH_SOCK_PATH="/dev/shm/nginx-admin.sock"
     cat << EOF > "/etc/nginx/conf.d/03-adguard.conf.tmp"
-map \$http_cookie \$http_cookie_no_agh {
-    "~^(.*);[ \t]*agh_session=[^;]*\$" "\$1";
-    "~^agh_session=[^;]*;?[ \t]*(.*)\$" "\$1";
-    "~^(.*;[ \t]*)agh_session=[^;]*;[ \t]*(.*)\$" "\$1\$2";
+map \$http_cookie \$http_cookie_no_sso {
+    "~^(.*);[ \t]*agh_sso_token=[^;]*\$" "\$1";
+    "~^agh_sso_token=[^;]*;[ \t]*(.*)\$" "\$1";
+    "~^agh_sso_token=[^;]*\$" "";
+    "~^(.*;[ \t]*)agh_sso_token=[^;]*;[ \t]*(.*)\$" "\$1\$2";
     default \$http_cookie;
 }
 
+map \$http_cookie_no_sso \$http_cookie_no_agh {
+    "~^(.*);[ \t]*agh_session=[^;]*\$" "\$1";
+    "~^agh_session=[^;]*;[ \t]*(.*)\$" "\$1";
+    "~^agh_session=[^;]*\$" "";
+    "~^(.*;[ \t]*)agh_session=[^;]*;[ \t]*(.*)\$" "\$1\$2";
+    default \$http_cookie_no_sso;
+}
+
 map "\$agh_sess:\$http_cookie_no_agh" \$agh_merged_cookie {
-    ~^:                \$http_cookie;
+    ~^:                \$http_cookie_no_sso;
     ~^([^:]+):\$       \$1;
     ~^([^:]+):(.+)\$   "\$1; \$2";
-    default            \$http_cookie;
+    default            \$http_cookie_no_sso;
 }
 
 server {
@@ -9164,21 +9308,49 @@ if [ -x "$XUI_BIN" ]; then
 fi
 
 echo -e "${WHITE}${BOLD}  Выбор синхронизированного профиля 3X-UI + Xray-core:${NC}"
-echo -e "  1) ${GREEN}v3.13.0 + Xray v26.12.22${NC} (Актуальный релиз: Shared Routing, плоские outbounds, маски TURN/PROXY)"
-echo -e "  2) ${CYAN}v3.12.0 + Xray v26.11.9${NC}  (Консервативный релиз: без стартовых регрессий v3.13.0 в Docker/geodata)"
-prompt_choice "Выберите целевую связку 3X-UI / Xray" "1" XUI_STACK_CHOICE "1" "2"
+echo -e "  1) ${GREEN}v3.13.5 + комплектный Xray (v26.12.22)${NC} (По умолчанию: выбор разработчика 3X-UI, пины SHA-256)"
+echo -e "  2) ${CYAN}v3.12.0 + Xray v26.11.9${NC}  (Консервативный релиз: пины SHA-256)"
+echo -e "  3) ${YELLOW}Оставить установленные 3X-UI и Xray без изменений${NC} (только при наличии установленного 3X-UI)"
+echo -e "  4) ${WHITE}Последний релиз MHSanaei/3x-ui (GitHub API latest + проверка .sha256)${NC}"
+prompt_choice "Выберите целевую связку 3X-UI / Xray" "1" XUI_STACK_CHOICE "1" "2" "3" "4"
 
+XUI_KEEP_BOTH=0
+if [ "$XUI_STACK_CHOICE" = "3" ] && [ ! -x "$XUI_BIN" ]; then
+    warn "Бинарник 3X-UI ещё не установлен; переключение на профиль [1] v3.13.5."
+    XUI_STACK_CHOICE="1"
+fi
 if [ "$XUI_STACK_CHOICE" = "2" ]; then
     TARGET_XUI_VERSION="v3.12.0"
     TARGET_XRAY_VERSION="v26.11.9"
+elif [ "$XUI_STACK_CHOICE" = "3" ]; then
+    XUI_KEEP_BOTH=1
+    TARGET_XUI_VERSION="v${CUR_XUI_VER:-3.13.5}"
+    TARGET_XRAY_VERSION="v26.12.22"
+elif [ "$XUI_STACK_CHOICE" = "4" ]; then
+    _latest_xui_tag=$(curl -fsSL --connect-timeout 5 -m 10 "https://api.github.com/repos/MHSanaei/3x-ui/releases/latest" 2>/dev/null | jq -r '.tag_name // empty' 2>/dev/null || echo "")
+    if [[ ! "$_latest_xui_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+        _redir_url=$(curl -fsS -o /dev/null -w '%{url_effective}' -L --connect-timeout 5 -m 10 "https://github.com/MHSanaei/3x-ui/releases/latest" 2>/dev/null || echo "")
+        _latest_xui_tag=$(printf '%s' "$_redir_url" | sed -nE 's|.*/releases/tag/(v[0-9]+\.[0-9]+\.[0-9]+).*|\1|p' | head -n1 || echo "")
+    fi
+    if [[ "$_latest_xui_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+        TARGET_XUI_VERSION="$_latest_xui_tag"
+        ok "Определён последний релиз MHSanaei/3x-ui: ${TARGET_XUI_VERSION}"
+    else
+        warn "Не удалось определить latest-тег 3X-UI (API/redirect); используется проверенный релиз v3.13.5."
+        TARGET_XUI_VERSION="v3.13.5"
+    fi
+    TARGET_XRAY_VERSION="v26.12.22"
 else
-    TARGET_XUI_VERSION="v3.13.0"
+    TARGET_XUI_VERSION="v3.13.5"
     TARGET_XRAY_VERSION="v26.12.22"
 fi
-export TARGET_XUI_VERSION TARGET_XRAY_VERSION
+export TARGET_XUI_VERSION TARGET_XRAY_VERSION XUI_KEEP_BOTH
 
 XUI_DO_INSTALL_PKG=0
-if [ ! -x "$XUI_BIN" ]; then
+if [ "${XUI_KEEP_BOTH:-0}" -eq 1 ]; then
+    XUI_DO_INSTALL_PKG=0
+    ok "Сохранены текущие установленные версии 3X-UI (${CUR_XUI_VER:-unknown}) и Xray."
+elif [ ! -x "$XUI_BIN" ]; then
     XUI_DO_INSTALL_PKG=1
 elif [ "$INSTALL_MODE" = "1" ]; then
     if [ "$CUR_XUI_VER" != "${TARGET_XUI_VERSION#v}" ]; then
@@ -9188,7 +9360,7 @@ elif [ "$INSTALL_MODE" = "1" ]; then
     fi
 elif [ "$INSTALL_MODE" = "2" ]; then
     if [ -n "$CUR_XUI_VER" ] && dpkg --compare-versions "$CUR_XUI_VER" "gt" "${TARGET_XUI_VERSION#v}" 2>/dev/null; then
-        warn "В системе установлена 3X-UI v${CUR_XUI_VER}, новее выбранной ${TARGET_XUI_VERSION}. Откат 3.13.x -> 3.12.0 без отката БД опасен (outbounds уже мигрированы)."
+        warn "В системе установлена 3X-UI v${CUR_XUI_VER}, новее выбранной ${TARGET_XUI_VERSION}. Откат без отката БД опасен (outbounds уже мигрированы)."
         if prompt_yes_no "Сохранить действующую 3X-UI v${CUR_XUI_VER} без даунгрейда?" "y"; then
             XUI_DO_INSTALL_PKG=0
             TARGET_XUI_VERSION="v${CUR_XUI_VER}"
@@ -9198,15 +9370,21 @@ elif [ "$INSTALL_MODE" = "2" ]; then
         else
             XUI_DO_INSTALL_PKG=1
         fi
-    elif prompt_yes_no "Установить/обновить полный пакет 3X-UI (${CUR_XUI_VER:-отсутствует} -> ${TARGET_XUI_VERSION}) с сохранением x-ui.db?" "y"; then
-        XUI_DO_INSTALL_PKG=1
     else
-        if [ -n "$CUR_XUI_VER" ] && dpkg --compare-versions "$CUR_XUI_VER" "ge" "3.13.0" 2>/dev/null; then
-            TARGET_XUI_VERSION="v${CUR_XUI_VER}"
-            TARGET_XRAY_VERSION="v26.12.22"
-        elif [ -n "$CUR_XUI_VER" ]; then
-            TARGET_XUI_VERSION="v${CUR_XUI_VER}"
-            TARGET_XRAY_VERSION="v26.11.9"
+        _xui_def_upd="y"
+        if [ -n "$CUR_XUI_VER" ] && [ "$CUR_XUI_VER" = "${TARGET_XUI_VERSION#v}" ]; then
+            _xui_def_upd="n"
+        fi
+        if prompt_yes_no "Установить/обновить полный пакет 3X-UI (${CUR_XUI_VER:-отсутствует} -> ${TARGET_XUI_VERSION}) с сохранением x-ui.db?" "$_xui_def_upd"; then
+            XUI_DO_INSTALL_PKG=1
+        else
+            if [ -n "$CUR_XUI_VER" ] && dpkg --compare-versions "$CUR_XUI_VER" "ge" "3.13.0" 2>/dev/null; then
+                TARGET_XUI_VERSION="v${CUR_XUI_VER}"
+                TARGET_XRAY_VERSION="v26.12.22"
+            elif [ -n "$CUR_XUI_VER" ]; then
+                TARGET_XUI_VERSION="v${CUR_XUI_VER}"
+                TARGET_XRAY_VERSION="v26.11.9"
+            fi
         fi
     fi
 fi
@@ -9220,7 +9398,11 @@ if [ "$XUI_DO_INSTALL_PKG" -eq 1 ]; then
     esac
 
     PINNED_XUI_SHA=""
-    if [ "$TARGET_XUI_VERSION" = "v3.13.0" ] && [ "$XUI_DL_ARCH" = "amd64" ]; then
+    if [ "$TARGET_XUI_VERSION" = "v3.13.5" ] && [ "$XUI_DL_ARCH" = "amd64" ]; then
+        PINNED_XUI_SHA="580cb7efc0e9924b4178216aad043a491cc3fd6ca9020ce2f8db38f1ee883543"
+    elif [ "$TARGET_XUI_VERSION" = "v3.13.5" ] && [ "$XUI_DL_ARCH" = "arm64" ]; then
+        PINNED_XUI_SHA="cfee1e8ee0c6bae670e668fdf67145d85abb127bacac2217124eebc111335189"
+    elif [ "$TARGET_XUI_VERSION" = "v3.13.0" ] && [ "$XUI_DL_ARCH" = "amd64" ]; then
         PINNED_XUI_SHA="7aa3b6126dc28e72605965e239cdb18fff87d065f555ac634694713b74ce3086"
     elif [ "$TARGET_XUI_VERSION" = "v3.13.0" ] && [ "$XUI_DL_ARCH" = "arm64" ]; then
         PINNED_XUI_SHA="0ac5479484ec6256319cf88ffa5e640d941ee243075a4725e465fd17d805d701"
@@ -9316,17 +9498,22 @@ if [ "$XUI_DO_INSTALL_PKG" -eq 1 ]; then
     rm -f /usr/local/x-ui/x-ui.service.debian /usr/local/x-ui/x-ui.service.arch /usr/local/x-ui/x-ui.service.rhel 2>/dev/null || true
 
     _xui_pkg_bin_dst="${XUI_BIN_DIR:-/usr/local/x-ui/bin}"
+    rm -rf "${WORK_DISK_TMP}/xui_bundled_dat" "${WORK_DISK_TMP}/xui_bundled_xray"
+    mkdir -p "${WORK_DISK_TMP}/xui_bundled_dat"
+    chmod 0700 "${WORK_DISK_TMP}/xui_bundled_dat"
     shopt -s nullglob
     for _gd_path in "${XUI_UNPACK_DIR}/x-ui/bin/"*.dat; do
         [ -s "$_gd_path" ] || continue
         _gd="$(basename "$_gd_path")"
-        _dst_g="${_xui_pkg_bin_dst}/${_gd}"
-        if [ -e "$_dst_g" ] && [ ! -e "${_dst_g}.pre_upd.bak" ]; then
-            cp -a "$_dst_g" "${_dst_g}.pre_upd.bak" 2>/dev/null || true
+        cp -f "$_gd_path" "${WORK_DISK_TMP}/xui_bundled_dat/${_gd}"
+        chmod 0644 "${WORK_DISK_TMP}/xui_bundled_dat/${_gd}"
+    done
+    for _bx_cand in "${XUI_UNPACK_DIR}/x-ui/bin/xray-linux-amd64" "${XUI_UNPACK_DIR}/x-ui/bin/xray-linux-arm64" "${XUI_UNPACK_DIR}/x-ui/bin/xray-linux-arm64-v8a" "${XUI_UNPACK_DIR}/x-ui/bin/xray"; do
+        if [ -s "$_bx_cand" ]; then
+            cp -f "$_bx_cand" "${WORK_DISK_TMP}/xui_bundled_xray"
+            chmod 0700 "${WORK_DISK_TMP}/xui_bundled_xray"
+            break
         fi
-        cp -f "$_gd_path" "${_dst_g}.tmp"
-        chmod 0644 "${_dst_g}.tmp"
-        mv -f "${_dst_g}.tmp" "$_dst_g"
     done
     for _mtg_path in "${XUI_UNPACK_DIR}/x-ui/bin/"mtg-linux-*; do
         [ -f "$_mtg_path" ] || continue
@@ -9423,6 +9610,14 @@ if [ "$INSTALL_MODE" = "1" ]; then
         warn "CLI x-ui setting вернул предупреждение; параметры панели будут синхронизированы напрямую в Stage 1."
     fi
 elif [ "$INSTALL_MODE" = "2" ] && [ -f "$DB_PATH" ]; then
+    MIGRATE_RUN_DB_SYNC=1
+    if [ "${XUI_DO_INSTALL_PKG:-0}" -eq 0 ]; then
+        if ! prompt_yes_no "Выполнить pre-migration санацию и x-ui migrate перед синхронизацией (n = пропустить миграцию схемы x-ui.db)?" "y"; then
+            MIGRATE_RUN_DB_SYNC=0
+            ok "Pre-migration санация и x-ui migrate пропущены по выбору пользователя."
+        fi
+    fi
+    if [ "$MIGRATE_RUN_DB_SYNC" -eq 1 ]; then
     log "Pre-Migration санация унаследованной БД (сироты, JSON-типы, легаси-ключи) перед x-ui migrate..."
     DB_PATH="$DB_PATH" python3 - << 'EOF_PRE_MIG_HEAL'
 import json, os, secrets, sqlite3
@@ -9522,8 +9717,13 @@ EOF_PRE_MIG_HEAL
 
     log "Запуск нативного мигратора 3X-UI (x-ui migrate) до старта службы..."
     XUI_DB_FOLDER="$(dirname "$DB_PATH")" "$XUI_BIN" migrate
+    fi
 fi
-ok "База SQLite 3X-UI готова и мигрирована: $DB_PATH"
+if [ "$INSTALL_MODE" = "2" ] && [ "${MIGRATE_RUN_DB_SYNC:-1}" -eq 0 ]; then
+    ok "База SQLite 3X-UI сохранена без запуска миграции схемы: $DB_PATH"
+else
+    ok "База SQLite 3X-UI готова и мигрирована: $DB_PATH"
+fi
 
 KEEP_CURRENT_XRAY=0
 SYS_ARCH=$(uname -m)
@@ -9550,9 +9750,27 @@ for _xb_name in "${XRAY_BIN_NAMES[@]}"; do
 done
 XRAY_BIN="${XRAY_BIN:-${XUI_BIN_DIR:-/usr/local/x-ui/bin}/${XRAY_BIN_NAMES[0]}}"
 
+if [ -s "${WORK_DISK_TMP}/xui_bundled_xray" ]; then
+    BUNDLED_XRAY_RAW=$("${WORK_DISK_TMP}/xui_bundled_xray" version 2>/dev/null | awk 'NR==1 {print $2; exit}' | tr -d 'v\r\n' || echo "")
+    if [[ "$BUNDLED_XRAY_RAW" =~ ^[0-9]+(\.[0-9]+)+$ ]]; then
+        TARGET_XRAY_VERSION="v${BUNDLED_XRAY_RAW}"
+        ok "Комплектное ядро Xray из пакета 3X-UI ${TARGET_XUI_VERSION}: ${TARGET_XRAY_VERSION}"
+    else
+        rm -f "${WORK_DISK_TMP}/xui_bundled_xray"
+    fi
+fi
+
+if [ "${XUI_KEEP_BOTH:-0}" -eq 1 ] && [ ! -x "$XRAY_BIN" ]; then
+    warn "Бинарник Xray-core отсутствует; будет выполнена загрузка ${TARGET_XRAY_VERSION}."
+    XUI_KEEP_BOTH=0
+fi
+
 if [ -x "$XRAY_BIN" ]; then
     CUR_XRAY_RAW=$("$XRAY_BIN" version 2>/dev/null | awk 'NR==1 {print $2; exit}' | tr -d 'v\r\n' || echo "0")
-    if [ "$CUR_XRAY_RAW" = "${TARGET_XRAY_VERSION#v}" ]; then
+    if [ "${XUI_KEEP_BOTH:-0}" -eq 1 ]; then
+        KEEP_CURRENT_XRAY=1
+        ok "Сохранено текущее ядро Xray v${CUR_XRAY_RAW} (выбран профиль 3)."
+    elif [ "$CUR_XRAY_RAW" = "${TARGET_XRAY_VERSION#v}" ]; then
         KEEP_CURRENT_XRAY=1
         ok "Ядро Xray v${CUR_XRAY_RAW} уже соответствует целевому ${TARGET_XRAY_VERSION}."
     elif [ "$INSTALL_MODE" = "2" ] && [[ "$CUR_XRAY_RAW" =~ ^[0-9]+(\.[0-9]+)+$ ]] && dpkg --compare-versions "$CUR_XRAY_RAW" "gt" "${TARGET_XRAY_VERSION#v}"; then
@@ -9588,7 +9806,32 @@ if [ -x "$XRAY_BIN" ]; then
     fi
 fi
 
-if [ "$KEEP_CURRENT_XRAY" -eq 0 ]; then
+if [ "$KEEP_CURRENT_XRAY" -eq 0 ] && [ "${XUI_KEEP_BOTH:-0}" -eq 0 ] && [ -s "${WORK_DISK_TMP}/xui_bundled_xray" ]; then
+    log "Установка комплектного ядра Xray ${TARGET_XRAY_VERSION} (рекомендуемое разработчиком 3X-UI ${TARGET_XUI_VERSION})..."
+    _xb_dir="${XUI_BIN_DIR:-/usr/local/x-ui/bin}"
+    _primary_xb="${XRAY_BIN_NAMES[0]}"
+    _primary_xb_path="${_xb_dir}/${_primary_xb}"
+    mkdir -p "$_xb_dir"
+    if { [ -e "$_primary_xb_path" ] || [ -L "$_primary_xb_path" ]; } && [ ! -e "${_primary_xb_path}.pre_upd.bak" ] && [ ! -L "${_primary_xb_path}.pre_upd.bak" ]; then
+        cp -aP "$_primary_xb_path" "${_primary_xb_path}.pre_upd.bak" 2>/dev/null || true
+    fi
+    cp -f "${WORK_DISK_TMP}/xui_bundled_xray" "${_primary_xb_path}.tmp"
+    chmod 755 "${_primary_xb_path}.tmp"
+    mv -f "${_primary_xb_path}.tmp" "$_primary_xb_path"
+    for bin_name in "${XRAY_BIN_NAMES[@]:1}"; do
+        _alias_dst="${_xb_dir}/${bin_name}"
+        if { [ -e "$_alias_dst" ] || [ -L "$_alias_dst" ]; } && [ ! -e "${_alias_dst}.pre_upd.bak" ] && [ ! -L "${_alias_dst}.pre_upd.bak" ]; then
+            cp -aP "$_alias_dst" "${_alias_dst}.pre_upd.bak" 2>/dev/null || true
+        fi
+        ln -sfn "$_primary_xb" "${_alias_dst}.tmp"
+        mv -Tf "${_alias_dst}.tmp" "$_alias_dst"
+    done
+    XRAY_BIN="$_primary_xb_path"
+    KEEP_CURRENT_XRAY=1
+    ok "Комплектное ядро Xray ${TARGET_XRAY_VERSION} установлено в ${_primary_xb_path} (алиасы -> symlink)."
+fi
+
+if [ "$KEEP_CURRENT_XRAY" -eq 0 ] && [ "${XUI_KEEP_BOTH:-0}" -eq 0 ]; then
     log "Инспекция архитектуры и установка Xray Core ${TARGET_XRAY_VERSION}..."
 
     PINNED_XRAY_SHA=""
@@ -9753,22 +9996,71 @@ _fetch_geofile_verified() {
     return 0
 }
 
+_install_bundled_geo_if_avail() {
+    local geo_fn="$1"
+    local b_src="${WORK_DISK_TMP}/xui_bundled_dat/${geo_fn}"
+    local dst_p="${GEO_ASSET_DIR}/${geo_fn}"
+    [ -s "$b_src" ] || return 1
+    if [ -e "$dst_p" ] && [ ! -e "${dst_p}.pre_upd.bak" ]; then
+        cp -a "$dst_p" "${dst_p}.pre_upd.bak" 2>/dev/null || true
+    fi
+    cp -f "$b_src" "${dst_p}.tmp"
+    chmod 0644 "${dst_p}.tmp"
+    mv -f "${dst_p}.tmp" "$dst_p"
+    ok "Геобаза ${geo_fn} установлена из проверенного архива 3X-UI."
+    return 0
+}
+
+echo
+echo -e "${WHITE}${BOLD}  Политика обновления геобаз Xray (источники разработчика 3X-UI):${NC}"
+if [ "${TOTAL_RAM_MB:-1024}" -lt 1400 ]; then
+    warn "Профиль ОЗУ ${TOTAL_RAM_MB} MB: geosite_RU.dat (~74-90 MB) может повысить риск OOM в cgroup x-ui."
+fi
+echo -e "  1) ${GREEN}Обновить ВСЕ (Global + RU + IR) до последних версий${NC} (по умолчанию; бэкап *.pre_upd.bak)"
+echo -e "  2) ${CYAN}Обновить только Global (Loyalsoldier), RU и IR оставить текущие${NC}"
+echo -e "  3) ${YELLOW}Оставить все текущие геобазы без изменений${NC} (докачать только отсутствующие обязательные)"
+echo -e "  4) ${WHITE}Выбрать вручную по каждому набору (Global / RU / IR)${NC}"
+prompt_choice "Выберите политику обновления геобаз" "1" GEO_POLICY_CHOICE "1" "2" "3" "4"
+
+GEO_GLOBAL_UPD=1
+GEO_RU_UPD=1
+GEO_IR_UPD=1
+case "$GEO_POLICY_CHOICE" in
+    2) GEO_GLOBAL_UPD=1; GEO_RU_UPD=0; GEO_IR_UPD=0 ;;
+    3) GEO_GLOBAL_UPD=0; GEO_RU_UPD=0; GEO_IR_UPD=0 ;;
+    4)
+        prompt_yes_no "  Обновить Global (geoip.dat, geosite.dat — Loyalsoldier)?" "y" && GEO_GLOBAL_UPD=1 || GEO_GLOBAL_UPD=0
+        prompt_yes_no "  Установить / обновить RU (geoip_RU.dat, geosite_RU.dat — runetfreedom)?" "y" && GEO_RU_UPD=1 || GEO_RU_UPD=0
+        prompt_yes_no "  Установить / обновить IR (geoip_IR.dat, geosite_IR.dat — FDeghy)?" "y" && GEO_IR_UPD=1 || GEO_IR_UPD=0
+        ;;
+esac
+
 _gs_sz=0
 if [ -s "${GEO_ASSET_DIR}/geosite.dat" ]; then
     _gs_sz=$(stat -c %s "${GEO_ASSET_DIR}/geosite.dat" 2>/dev/null || echo "0")
 fi
-if [ ! -s "${GEO_ASSET_DIR}/geoip.dat" ]; then
-    _fetch_geofile_verified "geoip.dat" "Loyalsoldier" "v2ray-rules-dat" "release" "geoip.dat" 1 || true
-fi
-if [ ! -s "${GEO_ASSET_DIR}/geosite.dat" ]; then
-    _fetch_geofile_verified "geosite.dat" "Loyalsoldier" "v2ray-rules-dat" "release" "geosite.dat" 1 || true
-elif [ "$_gs_sz" -lt 10485760 ]; then
-    warn "Обнаружен уменьшенный geosite.dat (${_gs_sz} байт, вероятно v2fly из архива Xray вместо Loyalsoldier)."
-    if prompt_yes_no "Заменить geoip.dat и geosite.dat на расширенные сборки Loyalsoldier/v2ray-rules-dat?" "y"; then
-        _fetch_geofile_verified "geoip.dat" "Loyalsoldier" "v2ray-rules-dat" "release" "geoip.dat" 0 || true
-        _fetch_geofile_verified "geosite.dat" "Loyalsoldier" "v2ray-rules-dat" "release" "geosite.dat" 0 || true
+
+for _glb_geo in geoip.dat geosite.dat; do
+    if [ "$GEO_GLOBAL_UPD" -eq 1 ] || [ ! -s "${GEO_ASSET_DIR}/${_glb_geo}" ]; then
+        _glb_req=0
+        if [ ! -s "${GEO_ASSET_DIR}/${_glb_geo}" ]; then
+            _glb_req=1
+        fi
+        if ! _fetch_geofile_verified "$_glb_geo" "Loyalsoldier" "v2ray-rules-dat" "release" "$_glb_geo" "$_glb_req"; then
+            if ! _install_bundled_geo_if_avail "$_glb_geo" && [ -s "${GEO_ASSET_DIR}/${_glb_geo}" ]; then
+                warn "Сохранена существующая геобаза ${_glb_geo}."
+            fi
+        fi
+    elif [ "$_glb_geo" = "geosite.dat" ] && [ "$_gs_sz" -lt 10485760 ]; then
+        warn "Обнаружен уменьшенный geosite.dat (${_gs_sz} байт, вероятно v2fly из архива Xray вместо Loyalsoldier)."
+        if prompt_yes_no "Заменить geoip.dat и geosite.dat на расширенные сборки Loyalsoldier/v2ray-rules-dat?" "y"; then
+            _fetch_geofile_verified "geoip.dat" "Loyalsoldier" "v2ray-rules-dat" "release" "geoip.dat" 0 || _install_bundled_geo_if_avail "geoip.dat" || true
+            _fetch_geofile_verified "geosite.dat" "Loyalsoldier" "v2ray-rules-dat" "release" "geosite.dat" 0 || _install_bundled_geo_if_avail "geosite.dat" || true
+        fi
+    else
+        ok "Сохранена существующая геобаза ${_glb_geo}."
     fi
-fi
+done
 
 EXT_GEO_NEEDED=""
 if [ -f "$DB_PATH" ]; then
@@ -9783,18 +10075,23 @@ if [ -f "$DB_PATH" ]; then
 fi
 
 for _reg_geo in geoip_RU.dat geosite_RU.dat geoip_IR.dat geosite_IR.dat; do
-    if [ -s "${GEO_ASSET_DIR}/${_reg_geo}" ]; then
-        continue
-    fi
     _is_req=0
     if printf '%s\n' "$EXT_GEO_NEEDED" | grep -qx "ext:${_reg_geo}"; then
         _is_req=1
     fi
-    if [ "$_is_req" -eq 0 ] && [ "${TOTAL_RAM_MB:-1024}" -lt 1400 ]; then
-        if [ "$_reg_geo" = "geosite_RU.dat" ]; then
-            log "Профиль ОЗУ < 1400 MB: предварительная загрузка ${_reg_geo} (~74-90 MB) пропущена во избежание OOM."
+    _want_reg=0
+    if [[ "$_reg_geo" == *_RU.dat ]]; then
+        _want_reg="$GEO_RU_UPD"
+    else
+        _want_reg="$GEO_IR_UPD"
+    fi
+    if [ "$_want_reg" -eq 0 ]; then
+        if [ -s "${GEO_ASSET_DIR}/${_reg_geo}" ]; then
+            ok "Сохранена существующая геобаза ${_reg_geo}."
+            continue
+        elif [ "$_is_req" -eq 0 ]; then
+            continue
         fi
-        continue
     fi
     if [ "$_is_req" -eq 1 ] && [ "${TOTAL_RAM_MB:-1024}" -lt 1400 ] && [ "$_reg_geo" = "geosite_RU.dat" ]; then
         warn "В правилах используется ${_reg_geo}, но ОЗУ сервера < 1400 MB (риск OOM-kill в общем cgroup x-ui)."
@@ -9804,11 +10101,20 @@ for _reg_geo in geoip_RU.dat geosite_RU.dat geoip_IR.dat geosite_IR.dat; do
         _g_src="geoip.dat"
     fi
     if [[ "$_reg_geo" == *_RU.dat ]]; then
-        _fetch_geofile_verified "$_reg_geo" "runetfreedom" "russia-v2ray-rules-dat" "release" "$_g_src" "$_is_req" || true
+        if ! _fetch_geofile_verified "$_reg_geo" "runetfreedom" "russia-v2ray-rules-dat" "release" "$_g_src" "$_is_req"; then
+            if ! _install_bundled_geo_if_avail "$_reg_geo" && [ -s "${GEO_ASSET_DIR}/${_reg_geo}" ]; then
+                warn "Сохранена существующая геобаза ${_reg_geo}."
+            fi
+        fi
     else
-        _fetch_geofile_verified "$_reg_geo" "FDeghy" "Iran-v2ray-rules" "release" "$_g_src" "$_is_req" || true
+        if ! _fetch_geofile_verified "$_reg_geo" "FDeghy" "Iran-v2ray-rules" "release" "$_g_src" "$_is_req"; then
+            if ! _install_bundled_geo_if_avail "$_reg_geo" && [ -s "${GEO_ASSET_DIR}/${_reg_geo}" ]; then
+                warn "Сохранена существующая геобаза ${_reg_geo}."
+            fi
+        fi
     fi
 done
+rm -rf "${WORK_DISK_TMP}/xui_bundled_xray" "${WORK_DISK_TMP}/xui_bundled_dat" 2>/dev/null || true
 
 DETECTED_XUI_VER=$("$XUI_BIN" -v 2>/dev/null | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -n1 || echo "${TARGET_XUI_VERSION#v}")
 DETECTED_XRAY_VER=$("$XRAY_BIN" version 2>/dev/null | awk 'NR==1 {print $2; exit}' | tr -d '\r\n' || echo "${TARGET_XRAY_VERSION}")
@@ -11739,7 +12045,7 @@ if [ -f "$_p3_xcfg" ]; then
         ok "Конфигурация ядра Xray (${_p3_xcfg}) прошла xray -test."
     else
         XRAY_LOCATION_ASSET="$_p3_bin_dir" "$XRAY_BIN" -test -config "$_p3_xcfg" >&2 || true
-        die "Ошибка валидации сгенерированного Xray-конфига (xray -test)."
+        die "Ошибка валидации сгенерированного Xray-конфига (xray -test); выполняется автоматический откат геобаз/ядра из *.pre_upd.bak."
     fi
 fi
 
@@ -12536,7 +12842,7 @@ if ! apt-get install -y python3-venv python3-pip -q >/dev/null 2>&1; then
 fi
 rm -rf /opt/myprivatecloud/venv
 python3 -m venv /opt/myprivatecloud/venv || die "Ошибка создания venv в /opt/myprivatecloud/venv."
-MPC_PIP_PKGS=("fastapi==0.119.1" "uvicorn==0.34.0" "pydantic==2.12.5" "bcrypt==4.2.1")
+MPC_PIP_PKGS=("fastapi==0.119.1" "uvicorn==0.34.0" "pydantic==2.12.5" "bcrypt==5.1.0")
 if ! /opt/myprivatecloud/venv/bin/pip install --no-cache-dir --prefer-binary "${MPC_PIP_PKGS[@]}" -q; then
     /opt/myprivatecloud/venv/bin/pip install --no-cache-dir --prefer-binary "${MPC_PIP_PKGS[@]}" || die "Ошибка установки зависимостей FastAPI в venv."
 fi
@@ -12586,6 +12892,66 @@ ACTIVE_SESSIONS: Dict[str, float] = {}
 REVOKED_TOKENS: Dict[str, float] = {}
 _REVOKED_THREAD_LOCK = threading.Lock()
 _REVOKED_MTIME: float = -1.0
+_AGH_TICKETS: Dict[str, Tuple[str, float, str]] = {}
+_AGH_TICKET_LOCK = threading.Lock()
+_AGH_TICKET_TTL: float = 30.0
+_MAX_AGH_TICKETS: int = 128
+_AGH_TICKETS_DIR = "/run/myprivatecloud"
+_AGH_TICKETS_FILE = "/run/myprivatecloud/agh_tickets.json"
+_AGH_TICKETS_LOCK_PATH = "/run/myprivatecloud/.agh_tickets.lock"
+
+@contextmanager
+def _agh_ticket_store_lock() -> Iterator[bool]:
+    with _AGH_TICKET_LOCK:
+        if os.path.isdir(_AGH_TICKETS_DIR) and os.access(_AGH_TICKETS_DIR, os.W_OK | os.X_OK):
+            lfd = os.open(_AGH_TICKETS_LOCK_PATH, os.O_CREAT | os.O_RDWR, 0o600)
+            try:
+                fcntl.flock(lfd, fcntl.LOCK_EX)
+                yield True
+            finally:
+                try:
+                    fcntl.flock(lfd, fcntl.LOCK_UN)
+                finally:
+                    os.close(lfd)
+        else:
+            yield False
+
+def _load_agh_tickets_locked(use_file: bool, now_m: float) -> Dict[str, Tuple[str, float, str]]:
+    store: Dict[str, Tuple[str, float, str]] = {}
+    if use_file and os.path.isfile(_AGH_TICKETS_FILE):
+        try:
+            with open(_AGH_TICKETS_FILE, "r", encoding="utf-8") as f:
+                raw = json.load(f)
+            if isinstance(raw, dict):
+                for k, v in raw.items():
+                    if (
+                        isinstance(k, str)
+                        and isinstance(v, list)
+                        and len(v) == 3
+                        and isinstance(v[0], str)
+                        and isinstance(v[1], (int, float))
+                        and isinstance(v[2], str)
+                        and float(v[1]) > now_m
+                    ):
+                        store[k] = (v[0], float(v[1]), v[2])
+        except Exception:
+            store = {}
+    elif not use_file:
+        for k, v in _AGH_TICKETS.items():
+            if v[1] > now_m:
+                store[k] = v
+    return store
+
+def _save_agh_tickets_locked(use_file: bool, store: Dict[str, Tuple[str, float, str]]) -> None:
+    if use_file:
+        tmp_p = f"{_AGH_TICKETS_FILE}.tmp.{os.getpid()}.{threading.get_ident()}"
+        serializable = {k: [v[0], v[1], v[2]] for k, v in store.items()}
+        with os.fdopen(os.open(tmp_p, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as fw:
+            json.dump(serializable, fw)
+        os.replace(tmp_p, _AGH_TICKETS_FILE)
+    else:
+        _AGH_TICKETS.clear()
+        _AGH_TICKETS.update(store)
 
 P = 2**255 - 19
 A24 = 121665
@@ -12701,6 +13067,15 @@ def revoke_session_token(token: str) -> None:
         return
     now_t = time.time()
     t_hash = _token_digest(token)
+    try:
+        with _agh_ticket_store_lock() as _use_tf:
+            now_m = time.monotonic()
+            _store = _load_agh_tickets_locked(_use_tf, now_m)
+            _kept = {k: v for k, v in _store.items() if not hmac.compare_digest(v[2], t_hash)}
+            if len(_kept) != len(_store) or not _use_tf:
+                _save_agh_tickets_locked(_use_tf, _kept)
+    except Exception:
+        pass
     with _REVOKED_THREAD_LOCK:
         ACTIVE_SESSIONS.pop(token, None)
         try:
@@ -12729,36 +13104,140 @@ def revoke_session_token(token: str) -> None:
         except Exception:
             REVOKED_TOKENS[t_hash] = now_t + 43200.0
 
-def verify_session_token(token: str) -> bool:
+def _is_hash_revoked_locked(t_hash: str, now_t: float) -> bool:
+    for rt, r_exp in list(REVOKED_TOKENS.items()):
+        if r_exp <= now_t:
+            REVOKED_TOKENS.pop(rt, None)
+        elif hmac.compare_digest(t_hash, rt):
+            return True
+    return False
+
+def get_session_user(token: str) -> Optional[str]:
     if not token:
-        return False
+        return None
     now_t = time.time()
     t_hash = _token_digest(token)
     with _REVOKED_THREAD_LOCK:
         _sync_revoked_cache_locked(now_t)
-        for rt, r_exp in list(REVOKED_TOKENS.items()):
-            if r_exp <= now_t:
-                REVOKED_TOKENS.pop(rt, None)
-            elif hmac.compare_digest(t_hash, rt):
-                return False
+        if _is_hash_revoked_locked(t_hash, now_t):
+            return None
     try:
         padded = token + "=" * (-len(token) % 4)
         raw = base64.urlsafe_b64decode(padded.encode("utf-8")).decode("utf-8")
+        if raw.startswith("agh:"):
+            return None
         parts = raw.rsplit(":", 3)
         if len(parts) == 4:
             u, exp_str, salt, sig = parts
-            if int(exp_str) > time.time():
+            if not u.startswith("agh:") and int(exp_str) > now_t:
                 payload = f"{u}:{exp_str}:{salt}"
                 calc = hmac.new(SERVER_KEY, payload.encode("utf-8"), hashlib.sha256).hexdigest()
                 if hmac.compare_digest(sig, calc):
-                    return True
+                    return u
     except Exception:
         pass
-    now = time.time()
+    return None
+
+def verify_session_token(token: str) -> bool:
+    if not token:
+        return False
+    if get_session_user(token) is not None:
+        return True
+    now_t = time.time()
+    t_hash = _token_digest(token)
+    with _REVOKED_THREAD_LOCK:
+        _sync_revoked_cache_locked(now_t)
+        if _is_hash_revoked_locked(t_hash, now_t):
+            return False
     for t, exp in list(ACTIVE_SESSIONS.items()):
-        if exp > now and hmac.compare_digest(token, t):
+        if exp > now_t and hmac.compare_digest(token, t):
             return True
     return False
+
+def issue_agh_ticket(parent_token: str, ttl: float = _AGH_TICKET_TTL) -> Optional[str]:
+    user = get_session_user(parent_token)
+    if not user:
+        return None
+    p_hash = _token_digest(parent_token)
+    ticket = secrets.token_urlsafe(32)
+    t_hash = _token_digest(ticket)
+    with _agh_ticket_store_lock() as _use_tf:
+        now_m = time.monotonic()
+        exp_m = now_m + float(ttl)
+        store = _load_agh_tickets_locked(_use_tf, now_m)
+        if len(store) >= _MAX_AGH_TICKETS:
+            oldest = sorted(store.items(), key=lambda kv: kv[1][1])[: len(store) - _MAX_AGH_TICKETS + 1]
+            for ok_k, _ in oldest:
+                store.pop(ok_k, None)
+        store[t_hash] = (user, exp_m, p_hash)
+        _save_agh_tickets_locked(_use_tf, store)
+    return ticket
+
+def consume_agh_ticket(ticket: str) -> Optional[Tuple[str, str]]:
+    if not ticket or len(ticket) < 16 or len(ticket) > 128:
+        return None
+    t_hash = _token_digest(ticket)
+    matched_key: Optional[str] = None
+    matched_val: Optional[Tuple[str, float, str]] = None
+    with _agh_ticket_store_lock() as _use_tf:
+        now_m = time.monotonic()
+        store = _load_agh_tickets_locked(_use_tf, now_m)
+        for k, v in list(store.items()):
+            if hmac.compare_digest(t_hash, k):
+                matched_key = k
+                matched_val = v
+        if matched_key is not None:
+            store.pop(matched_key, None)
+            _save_agh_tickets_locked(_use_tf, store)
+        elif not _use_tf:
+            _save_agh_tickets_locked(_use_tf, store)
+    if matched_val is None:
+        return None
+    user, _, p_hash = matched_val
+    now_t = time.time()
+    with _REVOKED_THREAD_LOCK:
+        _sync_revoked_cache_locked(now_t)
+        if _is_hash_revoked_locked(p_hash, now_t):
+            return None
+    return user, p_hash
+
+def sign_agh_cookie_token(user: str, parent_hash: str, ttl: int = 43200) -> str:
+    exp = int(time.time()) + ttl
+    salt = secrets.token_hex(6)
+    payload = f"agh:{user}:{exp}:{salt}:{parent_hash}"
+    sig = hmac.new(SERVER_KEY, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+    raw = f"{payload}:{sig}".encode("utf-8")
+    return base64.urlsafe_b64encode(raw).decode("utf-8").rstrip("=")
+
+def verify_agh_cookie_token(token: str) -> bool:
+    if not token:
+        return False
+    now_t = time.time()
+    t_hash = _token_digest(token)
+    try:
+        padded = token + "=" * (-len(token) % 4)
+        raw = base64.urlsafe_b64decode(padded.encode("utf-8")).decode("utf-8")
+        if not raw.startswith("agh:"):
+            return False
+        parts = raw.rsplit(":", 4)
+        if len(parts) != 5:
+            return False
+        prefix_user, exp_str, salt, parent_hash, sig = parts
+        if not prefix_user.startswith("agh:") or int(exp_str) <= now_t:
+            return False
+        if not re.fullmatch(r"[0-9a-f]{64}", parent_hash):
+            return False
+        payload = f"{prefix_user}:{exp_str}:{salt}:{parent_hash}"
+        calc = hmac.new(SERVER_KEY, payload.encode("utf-8"), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(sig, calc):
+            return False
+    except Exception:
+        return False
+    with _REVOKED_THREAD_LOCK:
+        _sync_revoked_cache_locked(now_t)
+        if _is_hash_revoked_locked(t_hash, now_t) or _is_hash_revoked_locked(parent_hash, now_t):
+            return False
+    return True
 
 def clamp(k_bytes: bytes) -> int:
     b = bytearray(k_bytes)
@@ -13249,6 +13728,7 @@ import uvicorn
 from myprivatecloud_utils import (
     CONF_PATH, is_agh_enabled, get_native_awg_port,
     sign_session_token, verify_session_token, revoke_session_token,
+    issue_agh_ticket, consume_agh_ticket, sign_agh_cookie_token, verify_agh_cookie_token,
     gen_wireguard_keypair, safe_cmd_output,
     awg_file_lock, load_clients, save_clients,
     remove_peer_from_awg_conf,
@@ -13326,7 +13806,7 @@ async def api_auth(data: AuthIn, request: Request):
                 "nodes_enabled": os.path.exists(CONF_PATH),
                 "awg_port": get_native_awg_port(),
                 "agh_enabled": is_agh_enabled() and os.path.exists("/opt/AdGuardHome/AdGuardHome.yaml") and bool(agh_target),
-                "agh_url": f"https://{agh_target}/?access_key={token}" if agh_target else ""
+                "agh_url": f"https://{agh_target}/" if agh_target else ""
             }
         }
         resp = JSONResponse(content=resp_data)
@@ -13344,6 +13824,24 @@ async def api_auth(data: AuthIn, request: Request):
         AUTH_FAIL_TRACKER.setdefault(client_ip, []).append(time.time())
     await asyncio.sleep(0.5)
     raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Доступ запрещен.")
+
+@app.post("/api/v1/myprivatecloud/agh-ticket")
+async def api_agh_ticket(token: Optional[str] = Header(None, alias="Authorization")):
+    if not token or not token.startswith("Bearer "):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized")
+    bearer = token[7:].strip()
+    if not verify_session_token(bearer):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized")
+    _, agh_target = await asyncio.to_thread(get_canonical_domains)
+    if not (is_agh_enabled() and os.path.exists("/opt/AdGuardHome/AdGuardHome.yaml") and bool(agh_target)):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="AdGuard Home SSO disabled")
+    ticket = issue_agh_ticket(bearer, ttl=30.0)
+    if not ticket:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Unauthorized")
+    return JSONResponse(
+        content={"status": "ok", "url": f"https://{agh_target}/?access_key={ticket}", "expires_in": 30},
+        headers={"Cache-Control": "no-store, private"},
+    )
 
 @app.post("/api/v1/myprivatecloud/logout")
 def api_logout(token: Optional[str] = Header(None, alias="Authorization")):
@@ -13377,12 +13875,19 @@ def api_verify_token(request: Request):
     cookie_token = (request.cookies.get("agh_sso_token") or "").strip()
 
     if url_token:
-        is_valid = verify_session_token(url_token)
-        active_token = url_token
-        issue_cookie = True
+        consumed = consume_agh_ticket(url_token)
+        if consumed is not None:
+            t_user, p_hash = consumed
+            active_token = sign_agh_cookie_token(t_user, p_hash, ttl=43200)
+            is_valid = True
+            issue_cookie = True
+        else:
+            is_valid = False
+            active_token = ""
+            issue_cookie = False
     elif cookie_token:
-        is_valid = verify_session_token(cookie_token)
-        active_token = cookie_token
+        is_valid = verify_agh_cookie_token(cookie_token)
+        active_token = ""
         issue_cookie = False
     else:
         is_valid = False
@@ -13614,7 +14119,7 @@ _mpc_ro_paths="-/etc/nginx/conf.d -/opt/AdGuardHome"
 if [ "${XUI_DB_DIR:-/etc/x-ui}" != "${XUI_BIN_DIR:-/usr/local/x-ui/bin}" ]; then
     _mpc_ro_paths="-${XUI_BIN_DIR:-/usr/local/x-ui/bin} ${_mpc_ro_paths}"
 fi
-_mpc_rw_paths="-/etc/amnezia/amneziawg -/etc/myprivatecloud -/etc/x-ui"
+_mpc_rw_paths="-/etc/amnezia/amneziawg -/etc/myprivatecloud -/etc/x-ui -/run/myprivatecloud"
 if [ "${XUI_DB_DIR:-/etc/x-ui}" != "/etc/x-ui" ]; then
     _mpc_rw_paths="${_mpc_rw_paths} -${XUI_DB_DIR}"
 fi
@@ -13664,6 +14169,8 @@ SystemCallFilter=@system-service
 SystemCallFilter=~@mount @swap @reboot @module @raw-io @obsolete @debug @cpu-emulation
 IPAddressDeny=any
 IPAddressAllow=localhost
+RuntimeDirectory=myprivatecloud
+RuntimeDirectoryMode=0700
 UMask=0077
 ReadOnlyPaths=${_mpc_ro_paths}
 ReadWritePaths=${_mpc_rw_paths}
@@ -14745,7 +15252,7 @@ fi
 =====================================================================
   УЧЕТНЫЕ ДАННЫЕ ВАШЕГО СЕРВЕРА (Hardened Master Engine v4.5.0)
   ОС: $(grep PRETTY_NAME /etc/os-release | cut -d= -f2 | tr -d '"')
-  Панель / Ядро:  3X-UI v${DETECTED_XUI_VER:-3.13.0} + Xray-core ${DETECTED_XRAY_VER}
+  Панель / Ядро:  3X-UI v${DETECTED_XUI_VER:-3.13.5} + Xray-core ${DETECTED_XRAY_VER}
   Nginx Mainline: ${INSTALLED_NGINX_VER} (proxy_http_version 2)
   Режим:          $([ "$INSTALL_MODE" = "2" ] && echo "Safe Migration" || echo "Clean Setup")
   Дата:           $(date '+%Y-%m-%d %H:%M:%S')
@@ -17248,7 +17755,7 @@ def run_local_checks(cfg: Cfg) -> List[Check]:
             "Актуальность версии Xray-core (PQ, Go MPTCP surface для CVE-2026-98432, 3X-UI v3.13 sync)",
             "CRITICAL" if (xv_t is not None and xv_t < (26, 10, 31)) else "LOW",
             "FAIL" if (xv_t is not None and not xv_ok) else ("WARN" if (not xv_latest or stale_alias_note) else "PASS"),
-            f"Xray-core v{xray_ver_str} [{os.path.basename(xb)}] ({'актуален >= v26.12.22' if xv_latest else ('OK, рекомендуется >= v26.12.22 под 3X-UI v3.13.0' if xv_ok else 'устаревший релиз; CVE-2026-98432 — баг ядра Linux, требуется обновление ядра и net.mptcp.enabled=0!')}){stale_alias_note}",
+            f"Xray-core v{xray_ver_str} [{os.path.basename(xb)}] ({'актуален >= v26.12.22' if xv_latest else ('OK, рекомендуется >= v26.12.22 под 3X-UI v3.13.5' if xv_ok else 'устаревший релиз; CVE-2026-98432 — баг ядра Linux, требуется обновление ядра и net.mptcp.enabled=0!')}){stale_alias_note}",
             "Обновите Xray-core до >= v26.12.22 и свяжите алиас xray симлинком" if (not xv_latest or stale_alias_note) else "",
             pub_title="Актуальность ядра Xray-core (>= v26.12.22)",
         )
