@@ -9,9 +9,7 @@
 [![VPN: Kernel AmneziaWG](https://img.shields.io/badge/VPN-Kernel%20AmneziaWG%20(DKMS)-red.svg)](#)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](#)
 
-Установщик прокси-сервера и VPN-шлюза для **Ubuntu 22.04+ / 24.04+ / 26.04+** и **Debian 12+ / 13+** (включая облачные ядра `-cloud-amd64` / `-cloud-arm64`). Актуальная ревизия включает целевые патчи **`PATCH_AUDIT_V45_3_APPLIED`** (доступ `/tmp` для веб-обновлялки 3X-UI/Xray, симлинк `xray -> xray-linux-<arch>`, полные геобазы `Loyalsoldier` + `_RU` + `_IR` + `mtg-linux-*`, атомарные SQLite `.backup`, полный rollback, динамический `${XUI_BIN_DIR}`/`${XUI_DB_DIR}`) и **`PATCH_SSO_EXCHANGE_BCRYPT_V45_4_APPLIED`** (одноразовый exchange-тикет TTL `30s` для SSO AdGuard Home, доменное разделение куки `agh_sso_token`, `bcrypt==5.1.0` под Python `3.9–3.15`).
-
-Поддерживаются серверы с одним IPv4 (**Single-IP**) и с двумя IPv4 (**Dual-IP Full Isolation** и **Dual-IP Split-Egress**), где панель управления и клиентские туннели разделяются по разным адресам и таблицам маршрутизации. Кроме чистой установки и миграции, доступен режим **Add-On** (`--add-reality`, `--add-xhttp`) для добавления новых инбаундов и их Nginx/SSL-обвязки без перенастройки остальной системы.
+Установщик прокси-сервера и VPN-шлюза для **Ubuntu 22.04+ / 24.04+ / 26.04+** и **Debian 12+ / 13+** (включая облачные ядра `-cloud-amd64` / `-cloud-arm64`). Поддерживаются серверы с одним IPv4 (**Single-IP**) и с двумя IPv4 (**Dual-IP Full Isolation** и **Dual-IP Split-Egress**), где панель управления и клиентские туннели разделяются по разным адресам и таблицам маршрутизации. Кроме чистой установки и миграции, доступен режим **Add-On** (`--add-reality`, `--add-xhttp`) для добавления новых инбаундов и их Nginx/SSL-обвязки без перенастройки остальной системы.
 
 Скрипт разворачивает связку на базе **Nginx Mainline 1.31.11+**, **3X-UI v3.13.0** и **Xray Core v26.12.22** (также доступна консервативная пара `v3.12.0 + v26.11.9`):
 * **VLESS xHTTP** поверх HTTP/2 (`stream-one` + `xmux`) с шифрованием **ML-KEM-768** (FIPS 203) и `xtls-rprx-vision`;
